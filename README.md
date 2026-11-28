@@ -169,16 +169,22 @@ runs in, a linked worktree included.
 It reads the issue and the repository's default branch in one
 `gh api graphql` call, and refuses, making no branch and posting nothing, an
 issue that is not open, one whose body has no `## Done when` section, and one
-whose "Done when" holds no list line outside code. An issue with more than one
+whose "Done when" holds no list line outside fenced code. The section ends
+at the next level-one or level-two heading; an HTML block in it, `<pre>`
+included, is read as text. An issue with more than one
 linked branch is refused too, naming them. The issue's linked branches are
-those GitHub lists and the head branch of each open pull request in the same
-repository that GitHub records as closing the issue: measured on 2026-11-28 on
+those GitHub lists and the head branch of each open pull request whose head
+and base are both this repository and that GitHub records as closing the
+issue: measured on 2026-11-28 on
 this repository's issue 15, GitHub stopped listing the issue's linked branch
 once a pull request from it was connected to the issue by `Closes #15`, and
 `gh issue develop --name` with that branch's name then tried to create it and
 failed (`API returned empty branch name`, gh 2.106.0). So a branch known only
 as such a pull request's head is checked out with `git fetch origin <branch>`
-and `git checkout <branch>`, not through `gh`.
+and `git switch <branch>`, not through `gh`. Measured with git 2.54.0, where a
+tag has the branch's name and no local branch does, `git checkout` detaches
+at the tag and `git switch` refuses; `jalon start` then stops before the
+comment.
 
 With no linked branch it makes one named `<n>-<name>`: `<name>` is the value
 of `--name`, or the first three words of the issue's title, lowercased, each a

@@ -1110,7 +1110,7 @@ GRAPHQL = "api graphql --hostname github.com -f query="
 
 
 def issue(outside, state="OPEN", body=None, title="Start the work here now", edited="2026-11-28T14:08:01Z",
-          linked=(), closing=()):
+          linked=(), closing=(), base="owner/name"):
     """Issue 15 of owner/name, whose default branch is main; `closing` names the head branches of the open pull
     requests that close it."""
     from conftest import BODY
@@ -1121,13 +1121,15 @@ def issue(outside, state="OPEN", body=None, title="Start the work here now", edi
         "issue": {"title": title, "body": BODY if body is None else body, "state": state, "lastEditedAt": edited,
                   "createdAt": "2026-11-28T14:00:00Z", "linkedBranches": {"nodes": nodes},
                   "closedByPullRequestsReferences": {"nodes": [
-                      {"state": "OPEN", "headRefName": branch, "isCrossRepository": False} for branch in closing]}}}}}))
+                      {"state": "OPEN", "headRefName": branch, "isCrossRepository": False,
+                       "baseRepository": {"nameWithOwner": base}} for branch in closing]}}}}}))
 
 
 @pytest.mark.parametrize("state, body, said", [
     ("CLOSED", None, "is closed, not open"),
     ("OPEN", "## Why\n\nBecause.\n", "has no ## Done when section"),
     ("OPEN", "## Done when\n\nWhen it works.\n\n```\n- not a list line\n```\n", '"Done when" holds no list line'),
+    ("OPEN", "## Done when\n\nWhen it works.\n\n# Next\n\n- under another heading\n", '"Done when" holds no list line'),
 ])
 def test_start_refuses_an_issue_with_no_criteria_to_start_from(repo, outside, state, body, said):
     issue(outside, state=state, body=body)
@@ -1179,6 +1181,25 @@ def test_start_checks_out_with_git_the_branch_only_an_open_pull_request_names(re
     assert calls(outside, "issue develop") == []
     assert run("git", "branch", "--show-current", cwd=repo).stdout == "15-start\n"
     assert calls(outside, "issue comment") == ["issue comment 15 --repo https://github.com/owner/name --body-file -"]
+
+
+def test_start_counts_no_pull_request_based_in_another_repository(repo, outside, private_list):
+    issue(outside, linked=("15-start",), closing=("15-elsewhere",), base="someone/else")
+    done = run("jalon", "start", "15", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    assert calls(outside, "issue develop") == [
+        "issue develop 15 --repo https://github.com/owner/name --base main --name 15-start --checkout"]
+
+
+def test_start_posts_nothing_where_a_tag_has_the_branchs_name(repo, outside, private_list):
+    tip = commit(repo, "second.txt", "a clean line\n", "the second commit")
+    assert run("git", "push", "-q", "origin", "HEAD:refs/heads/15-start", cwd=repo).returncode == 0
+    run("git", "reset", "-q", "--hard", "HEAD~1", cwd=repo)
+    run("git", "tag", "15-start", cwd=repo)
+    issue(outside, closing=("15-start",))
+    done = run("jalon", "start", "15", cwd=repo)
+    assert done.returncode == 1 and calls(outside, "issue comment") == []
+    assert run("git", "rev-parse", "HEAD", cwd=repo).stdout.strip() != tip
 
 
 def test_start_refuses_an_issue_with_more_than_one_linked_branch(repo, outside):

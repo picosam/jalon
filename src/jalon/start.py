@@ -22,7 +22,7 @@ QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(own
          " defaultBranchRef { name } issue(number: $number) { title body state lastEditedAt createdAt"
          " linkedBranches(first: 100) { nodes { ref { name } } }"
          " closedByPullRequestsReferences(first: 100, includeClosedPrs: false) {"
-         " nodes { state headRefName isCrossRepository } } } } }")
+         " nodes { state headRefName isCrossRepository baseRepository { nameWithOwner } } } } } }")
 
 
 def _read(repo: str, number: int) -> tuple[dict, str]:
@@ -42,7 +42,10 @@ def _criteria(body: str) -> str | None:
     sections = dict(_sections(body))
     if "Done when" not in sections:
         return "its body has no ## Done when section"
-    if not any(LIST_ITEM.match(line) for line, fenced in sections["Done when"] if not fenced):
+    lines = sections["Done when"]
+    ends = next((at for at, (line, fenced) in enumerate(lines) if not fenced and re.match(r" {0,3}#(\s|$)", line)),
+                len(lines))  # a level-one heading ends the section too
+    if not any(LIST_ITEM.match(line) for line, fenced in lines[:ends] if not fenced):
         return '"Done when" holds no list line'
     return None
 
@@ -60,6 +63,7 @@ def start(number: int, name: str | None = None) -> str:
     """Check out issue `number`'s linked branch here, making it if the issue has none; returns the branch."""
     repo = _repository()
     issue, default = _read(repo, number)
+    here = urlsplit(repo).path.strip("/").removesuffix(".git")
     if issue["state"] != "OPEN":
         raise Refused(f"issue {number} is {issue['state'].lower()}, not open")
     if why := _criteria(issue["body"] or ""):
@@ -67,7 +71,8 @@ def start(number: int, name: str | None = None) -> str:
     # GitHub stops listing a linked branch once a pull request from it is connected to the issue.
     listed = [node["ref"]["name"] for node in issue["linkedBranches"]["nodes"] if node.get("ref")]
     linked = list(dict.fromkeys(listed + [pull["headRefName"] for pull in issue["closedByPullRequestsReferences"]["nodes"]
-                                          if pull["state"] == "OPEN" and not pull["isCrossRepository"]]))
+                                          if pull["state"] == "OPEN" and not pull["isCrossRepository"]
+           and pull["baseRepository"]["nameWithOwner"].lower() == here.lower()]))
     if len(linked) > 1:
         raise Refused(f"issue {number} has {len(linked)} linked branches: {', '.join(linked)}")
     if linked:
@@ -81,7 +86,7 @@ def start(number: int, name: str | None = None) -> str:
         print(line, file=sys.stderr)
     if linked and branch not in listed:  # gh issue develop would try to create it, not reuse it
         leak._git(".", "fetch", "--quiet", "origin", branch)
-        leak._git(".", "checkout", "--quiet", branch)
+        leak._git(".", "switch", "--quiet", branch)  # refuses a tag of that name, where checkout detaches
     else:
         _gh("issue", "develop", str(number), "--repo", repo, "--base", default, "--name", branch, "--checkout",
             env=_here())
