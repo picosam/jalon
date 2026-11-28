@@ -1150,18 +1150,23 @@ def test_start_reads_the_issue_once_from_this_checkouts_repository(repo, outside
     assert len(ours) == 4 and not [line for line in ours if "GH_REPO=" in line]
 
 
-@pytest.mark.parametrize("linked, extra, branch", [
-    ((), [], "15-start-the-work"),
-    ((), ["--name", "start"], "15-start"),
-    (("15-made-by-hand",), ["--name", "ignored"], "15-made-by-hand"),
-])
-def test_start_makes_or_reuses_the_linked_branch_and_checks_it_out(repo, outside, private_list, linked, extra, branch):
+@pytest.mark.parametrize("linked, branch", [((), "15-start-the-work"), (("15-made-by-hand",), "15-made-by-hand")])
+def test_start_makes_or_reuses_the_linked_branch_and_checks_it_out(repo, outside, private_list, linked, branch):
     issue(outside, title="Start the work: here, now", linked=linked)
-    done = run("jalon", "start", "15", *extra, cwd=repo)
+    done = run("jalon", "start", "15", cwd=repo)
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{branch}\n"
     assert calls(outside, "issue develop") == [
         f"issue develop 15 --repo https://github.com/owner/name --base main --name {branch} --checkout"]
+
+
+@pytest.mark.parametrize("extra, title, code", [(["--name", "x"], "Start the work", 2), ([], "Привет, мир", 1)])
+def test_start_takes_no_name_and_refuses_a_title_that_gives_none(repo, outside, private_list, extra, title, code):
+    issue(outside, title=title)
+    done = run("jalon", "start", "15", *extra, cwd=repo)
+    assert done.returncode == code and done.stdout == ""
+    assert calls(outside, "issue develop") == [] and calls(outside, "issue comment") == []
+    assert code == 2 or "link one by hand with gh issue develop" in done.stderr
 
 
 def test_start_reuses_a_branch_github_lists_and_an_open_pull_request_names_once(repo, outside, private_list):

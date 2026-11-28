@@ -59,7 +59,7 @@ def _missing_hooks() -> list[str]:
     return missing
 
 
-def start(number: int, name: str | None = None) -> str:
+def start(number: int) -> str:
     """Check out issue `number`'s linked branch here, making it if the issue has none; returns the branch."""
     repo = _repository()
     issue, default = _read(repo, number)
@@ -78,9 +78,9 @@ def start(number: int, name: str | None = None) -> str:
     if linked:
         branch = linked[0]
     else:
-        words = name or "-".join(re.findall(r"[a-z0-9]+", issue["title"].lower())[:3])
+        words = "-".join(re.findall(r"[a-z0-9]+", issue["title"].lower())[:3])
         if not words:
-            raise Refused(f"issue {number}'s title holds no ASCII word to name its branch: give --name")
+            raise Refused(f"issue {number}'s title names no branch: link one by hand with gh issue develop")
         branch = f"{number}-{words}"
     for line in _missing_hooks():
         print(line, file=sys.stderr)
