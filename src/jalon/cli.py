@@ -52,7 +52,6 @@ def _parser() -> argparse.ArgumentParser:
 
     started = commands.add_parser("start", help="check out an issue's linked branch here, making it if it has none")
     started.add_argument("number", type=int, help="the issue")
-    started.add_argument("--name", help="the branch's name after `<number>-`, when the issue has no linked branch")
 
     finished = commands.add_parser("finish", help="delete a merged pull request's branch here, onto its base branch")
     finished.add_argument("number", type=int, help="the pull request")
@@ -99,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             case "commit", "branch":
                 commit.branch()
             case "start", _:
-                print(start.start(args.number, args.name))
+                print(start.start(args.number))
             case "finish", _:
                 print(finish.finish(args.number))
             case "status", "tests":

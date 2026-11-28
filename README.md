@@ -187,10 +187,12 @@ tag has the branch's name and no local branch does, `git checkout` detaches
 at the tag and `git switch` refuses; `jalon start` then stops before the
 comment.
 
-With no linked branch it makes one named `<n>-<name>`: `<name>` is the value
-of `--name`, or the first three words of the issue's title, lowercased, each a
-run of ASCII letters and digits, joined by `-`. With one GitHub lists it
-reuses that branch. In both cases it runs `gh issue develop <n> --base
+With no linked branch it makes one named `<n>-<name>`: `<name>` is the first
+three words of the issue's title, lowercased, each a run of ASCII letters and
+digits, joined by `-`. The name is not asked: a title is public already, and
+nothing else reaches `gh issue develop`. Where the title holds no such word it
+refuses; link a branch by hand with `gh issue develop`, and `jalon start`
+reuses it. With one GitHub lists it reuses that branch. In both cases it runs `gh issue develop <n> --base
 <default branch> --name <branch> --checkout`; a branch known only as an open
 pull request's head is checked out with git, as above. Then it posts one
 comment on the issue: the branch,
