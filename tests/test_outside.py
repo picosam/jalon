@@ -8,6 +8,7 @@ Nothing here imports the tool. gitleaks and git are the real ones.
 import base64
 import io
 import json
+import os
 import shutil
 import zipfile
 
@@ -1323,15 +1324,15 @@ def test_finish_refuses_a_pull_request_that_is_not_merged_or_whose_head_is_elsew
     assert snapshot(repo) == before
 
 
-@pytest.mark.parametrize("case", ["same", "missing", "tag only", "ahead", "behind", "changed", "untracked",
-                                  "untracked on main"])
+@pytest.mark.parametrize("case", ["same", "missing", "tag only", "tag of the full name", "ahead", "behind", "changed",
+                                  "untracked", "untracked on main"])
 def test_finish_refuses_a_branch_that_is_not_the_merged_head_or_holds_changes(repo, outside, case):
     tip, _, _ = merged(outside, repo)
-    if case in ("missing", "tag only"):
+    if case in ("missing", "tag only", "tag of the full name"):
         run("git", "switch", "-q", "main", cwd=repo)
         run("git", "branch", "-q", "-D", "7-work", cwd=repo)
-        if case == "tag only":
-            run("git", "tag", "7-work", tip, cwd=repo)
+        if case != "missing":  # git rev-parse would read either tag as refs/heads/7-work
+            run("git", "tag", "7-work" if case == "tag only" else "refs/heads/7-work", tip, cwd=repo)
     if case == "ahead":
         commit(repo, "more.txt", "a clean line\n", "more work")
     if case == "behind":
@@ -1350,6 +1351,7 @@ def test_finish_refuses_a_branch_that_is_not_the_merged_head_or_holds_changes(re
         assert done.returncode == 0 and branch(repo, "7-work") == "", done.stderr
         return
     said = {"missing": "this clone has no branch 7-work", "tag only": "this clone has no branch 7-work",
+            "tag of the full name": "this clone has no branch 7-work",
             "ahead": f"branch 7-work is at {here}, not at pull request 7's head {tip}",
             "behind": f"branch 7-work is at {here}, not at pull request 7's head {tip}",
             "changed": "git status shows changes on branch 7-work",
@@ -1377,3 +1379,30 @@ def test_finish_stops_where_another_worktree_has_the_branch_checked_out(repo, ou
     assert "used by worktree" in done.stderr
     assert branch(repo, "7-work") == tip and branch(repo, "main") == squash
     read_once(outside)
+
+
+# finish: the answers to the first read of its pull request.
+
+def test_finish_keeps_a_branch_the_fetch_itself_moved(repo, outside):
+    tip, _, _ = merged(outside, repo)
+    run("git", "switch", "-q", "-c", "other", cwd=repo)
+    moved = commit(repo, "more.txt", "a clean line\n", "work no pull request merged")
+    url = run("git", "remote", "get-url", "origin", cwd=repo).stdout.strip()
+    assert run("git", "push", "-q", url, f"{moved}:refs/heads/continued", cwd=repo).returncode == 0
+    run("git", "config", "--add", "remote.origin.fetch", "+refs/heads/continued:refs/heads/7-work", cwd=repo)
+    done = run("jalon", "finish", "7", cwd=repo)
+    assert done.returncode == 1 and done.stdout == "", done.stdout
+    assert done.stderr == (f"jalon: refused: branch 7-work moved from {tip} to {moved} while git fetched: "
+                           "it is kept\n")
+    assert branch(repo, "7-work") == moved
+    read_once(outside)
+
+
+def test_finish_refusing_uncommitted_changes_leaves_the_index_as_it_was(repo, outside):
+    merged(outside, repo)
+    (repo / "work.txt").write_text("a changed line\n")
+    os.utime(repo / "first.txt", (1, 1))  # same content, another time: a plain git status would refresh the index
+    index = (repo / ".git" / "index").read_bytes()
+    done = run("jalon", "finish", "7", cwd=repo)
+    assert done.returncode == 1 and "git status shows changes on branch 7-work" in done.stderr
+    assert (repo / ".git" / "index").read_bytes() == index

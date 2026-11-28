@@ -223,19 +223,29 @@ nothing to GitHub.
 
 It refuses, running no git command that changes the clone, a pull request
 that is not merged, one whose head is in another repository, a clone with no
-branch `refs/heads/<head>` (a tag of that name does not count), a branch that
-points at another commit than the pull request's head commit, naming both
-commits, and, where `HEAD` is that branch, a `git status --porcelain` that
-prints anything, untracked files included.
+branch `refs/heads/<head>`, a branch that points at another commit than the
+pull request's head commit, naming both commits, and, where `HEAD` is that
+branch, a `git --no-optional-locks status --porcelain` that prints anything,
+untracked files included. The branch is read with `git show-ref --verify
+--hash refs/heads/<head>`, which reads that ref and no other: measured with
+git 2.54.0, `git rev-parse --verify refs/heads/<head>` reads a tag named
+`refs/heads/<head>` where no such branch exists. And measured with git
+2.54.0, a plain `git status` rewrites the index where a file's time changed
+and its content did not; with `--no-optional-locks` it does not.
 
 Otherwise it runs, in this order, and stops at the first that git refuses,
 with git's own words: `git fetch --prune origin`; where `HEAD` is the branch,
 `git switch <base>`; where `HEAD` is then the base branch, `git merge
---ff-only refs/remotes/origin/<base>`; and last `git branch -D <head>`. It
+--ff-only refs/remotes/origin/<base>`; and last `git branch -D <head>`,
+after reading the branch once more: a fetch can be configured to write into
+a local branch, and a branch the fetch moved is kept. It
 prints one line: the pull request, the branch deleted with the commit it
 pointed at, and the branch `HEAD` is on. Started on the branch or on the base
-branch, the clone ends on the base branch at the remote's commit; started
-elsewhere, `HEAD` and the base branch stay as they were.
+branch, the clone ends on the base branch, fast-forwarded to the remote's
+commit; started elsewhere, `HEAD` and the base branch stay as they were. A
+base branch that already holds the remote's commit and more stays as it is:
+measured with git 2.54.0, `git merge --ff-only` then says "Already up to
+date" and exits 0, and `jalon finish` goes on.
 
 It leaves alone the branch on GitHub, which a repository's "delete branch on
 merge" setting deletes; a worktree, even one whose branch has merged; and any
