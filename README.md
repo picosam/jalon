@@ -18,6 +18,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency.
 | `jalon status tests\|title` | Posts `jalon/tests` or `jalon/title` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout, or the title against the private list and the declared vocabulary. |
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
+| `jalon finish` | Deletes a merged pull request's branch in this clone and brings it onto the base branch at the remote's commit, after refusing a branch that is not the merged head; changes nothing on GitHub. |
 
 ## The private list
 
@@ -211,6 +212,57 @@ itself, git 2.54.0: it refuses a checkout whose uncommitted changes would be
 overwritten and a branch checked out in another worktree, and carries other
 uncommitted changes and untracked files onto the branch. A refusal there stops
 `jalon start` before the comment.
+
+## Finishing a merged pull request's work
+
+`jalon finish <n>` ends the work of pull request `<n>` of the checkout's
+repository (read with `GH_REPO` left out) in the clone it runs in. It reads
+the pull request with one `gh pr view <n> --repo <address> --json
+state,headRefName,headRefOid,baseRefName,isCrossRepository` call and writes
+nothing to GitHub.
+
+It refuses, running no git command that changes the clone, a pull request
+that is not merged, one whose head is in another repository, a clone with no
+branch `refs/heads/<head>`, a branch that points at another commit than the
+pull request's head commit, naming both commits, and, where `HEAD` is that
+branch, a `git --no-optional-locks status --porcelain` that prints anything,
+untracked files included. The branch is read with `git show-ref --verify
+--hash refs/heads/<head>`, which reads that ref and no other: measured with
+git 2.54.0, `git rev-parse --verify refs/heads/<head>` reads a tag named
+`refs/heads/<head>` where no such branch exists. And measured with git
+2.54.0, a plain `git status` rewrites the index where a file's time changed
+and its content did not; with `--no-optional-locks` it does not.
+
+Otherwise it runs, in this order, and stops at the first that git refuses,
+with git's own words: `git fetch --prune origin`; where `HEAD` is the branch,
+`git switch <base>`; where `HEAD` is then the base branch, `git merge
+--ff-only refs/remotes/origin/<base>`; and last `git branch -D <head>`,
+after reading the branch once more: a fetch can be configured to write into
+a local branch, and a branch the fetch moved is kept. It
+prints one line: the pull request, the branch deleted with the commit it
+pointed at, and the branch `HEAD` is on. Started on the branch or on the base
+branch, the clone ends on the base branch, fast-forwarded to the remote's
+commit; started elsewhere, `HEAD` and the base branch stay as they were. A
+base branch that already holds the remote's commit and more stays as it is:
+measured with git 2.54.0, `git merge --ff-only` then says "Already up to
+date" and exits 0, and `jalon finish` goes on.
+
+It leaves alone the branch on GitHub, which a repository's "delete branch on
+merge" setting deletes; a worktree, even one whose branch has merged; and any
+deploy.
+
+The deletion is forced because a squash merge never puts the branch's
+commits on the base branch: measured on 2026-11-28 with git 2.54.0, after a
+commit on a branch and a separate commit on `main` standing for its squash,
+`git branch -d` refuses the branch as "not fully merged" and `git branch -D`
+deletes it. `git branch -D` still refuses a branch another worktree has
+checked out ("used by worktree"), and a base branch that cannot fast-forward
+stops `git merge --ff-only`; both leave the branch in place. The base branch
+is named in full in the merge: measured with git 2.54.0, where a tag is named
+`origin/main`, `git merge --ff-only origin/main` reads the tag and reports
+"Already up to date". Also measured with git 2.54.0: where the base branch
+exists only on the remote, `git switch <base>` makes it, tracking
+`origin/<base>`.
 
 ## Posting the tests and the title
 
