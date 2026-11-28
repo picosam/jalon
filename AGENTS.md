@@ -8,19 +8,18 @@ maintainer has ruled. In the checkout, `jalon` is run as
 
 ## What proves a change
 
-Run each at the head commit; the pull request states what each printed.
-The suite, in the checkout:
+The commands under `[tests]` in `jalon.toml`: the suite in the checkout, the
+same suite in a clone made from a local path, and an export of the tracked
+files through the leak check. `jalon status tests <n>` runs them at pull
+request `<n>`'s head commit, as the default branch declares them, and posts
+`jalon/tests`; the pull request states what each printed.
 
-    uv run --python 3.15 pytest
+## How a change is named
 
-The same suite in a clone made from a local path, in a folder that is in
-no git checkout:
-
-    d=$(mktemp -d) && git clone --quiet "$PWD" "$d/jalon" && (cd "$d/jalon" && uv run --python 3.15 pytest)
-
-An export of the tracked files, through the leak check:
-
-    e=$(mktemp -d) && git archive HEAD | tar -x -C "$e" && uv run --python 3.15 jalon leak dir "$e"
+A pull request's title and a commit's subject read
+`<type>[(<scope>)][!]: <subject>`, with a type `jalon.toml` declares under
+`[commits]`; the README's "Checking commits" lists the types. `jalon/title`
+and this clone's hooks check it.
 
 ## The rules a review holds a change to
 
@@ -39,8 +38,11 @@ An export of the tracked files, through the leak check:
 
 - What a required status already shows.
 - What the README states as a limit.
+- What needs whoever runs jalon to work against themselves: a git setting, a ref name or a folder name that ordinary work does not produce. A private name that reaches GitHub by an ordinary slip stays reportable.
 
 ## How a change is merged here
 
-The three statuses are posted by hand until the commands that post them exist.
+`jalon status tests <n>` and `jalon status title <n>` post `jalon/tests` and
+`jalon/title`; `jalon/review` is posted by hand until the command that posts
+it exists.
 The maintainer runs the merge, once the name GitHub would sign the squash commit with has passed `jalon leak text`.
