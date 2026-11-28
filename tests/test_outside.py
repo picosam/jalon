@@ -8,6 +8,7 @@ Nothing here imports the tool. gitleaks and git are the real ones.
 import base64
 import io
 import json
+import os
 import shutil
 import zipfile
 
@@ -1240,3 +1241,168 @@ def test_start_names_each_hook_this_clone_lacks(repo, outside, private_list):
     named = [line for line in done.stderr.splitlines() if line.startswith("jalon: the ")]
     assert named == ["jalon: the pre-commit hook is missing or not executable at .git/hooks/pre-commit",
                      "jalon: the commit-msg hook is missing or not executable at .git/hooks/commit-msg"]
+
+
+# finish: a merged pull request's branch, deleted here.
+
+FIELDS = "state,headRefName,headRefOid,baseRefName,isCrossRepository"
+
+
+def merged(outside, repo, state="MERGED", cross=False):
+    """Pull request 7 of owner/name, from 7-work into main, squash-merged on the remote: the remote's main gains a
+    commit with the branch's tree and loses the branch, pushed by address so that this clone's origin/* refs keep
+    the old state until a fetch. The answer has the shape `gh pr view 16 --json ...` printed on 2026-11-28.
+    Returns the branch's commit, the remote's main and this clone's main; HEAD is left on 7-work."""
+    main = run("git", "rev-parse", "main", cwd=repo).stdout.strip()
+    run("git", "switch", "-q", "-c", "7-work", cwd=repo)
+    tip = commit(repo, "work.txt", "a clean line\n", "the work")
+    assert run("git", "push", "-q", "origin", "7-work", cwd=repo).returncode == 0
+    squash = run("git", "commit-tree", "7-work^{tree}", "-p", "main", "-m", "the work (#7)", cwd=repo).stdout.strip()
+    url = run("git", "remote", "get-url", "origin", cwd=repo).stdout.strip()
+    assert run("git", "push", "-q", url, f"{squash}:refs/heads/main", ":refs/heads/7-work", cwd=repo).returncode == 0
+    answer(outside, "repo-url", "https://github.com/owner/name\n")
+    answer(outside, "pr-view", json.dumps({"baseRefName": "main", "headRefName": "7-work", "headRefOid": tip,
+                                           "isCrossRepository": cross, "state": state}, separators=(",", ":")))
+    return tip, squash, main
+
+
+def snapshot(repo):
+    """Where HEAD is, and every ref of this clone."""
+    return [run("git", *args, cwd=repo).stdout for args in (("symbolic-ref", "-q", "HEAD"), ("rev-parse", "HEAD"),
+                                                            ("for-each-ref",))]
+
+
+def branch(repo, name):
+    return run("git", "for-each-ref", "--format=%(objectname)", f"refs/heads/{name}", cwd=repo).stdout.strip()
+
+
+def read_once(outside):
+    assert calls(outside, "") == ["repo view --json url --jq .url",
+                                  f"pr view 7 --repo https://github.com/owner/name --json {FIELDS}"]
+
+
+@pytest.mark.parametrize("start", ["7-work", "main", "other"])
+def test_finish_deletes_the_branch_and_brings_the_base_branch_to_the_remotes(repo, outside, start):
+    tip, squash, main = merged(outside, repo)
+    if start != "7-work":
+        run("git", "switch", "-q", *(["-c", start] if start == "other" else [start]), cwd=repo)
+    done = run("jalon", "finish", "7", cwd=repo, env={"GH_REPO": "someone/else"})
+    assert done.returncode == 0, done.stderr
+    on = "other" if start == "other" else "main"
+    assert done.stdout == f"pull request 7 merged: deleted branch 7-work (was {tip[:7]}); HEAD is on {on}\n"
+    assert branch(repo, "7-work") == "" and run("git", "symbolic-ref", "HEAD", cwd=repo).stdout == f"refs/heads/{on}\n"
+    assert branch(repo, "main") == (main if start == "other" else squash)
+    assert run("git", "for-each-ref", "refs/remotes/origin/7-work", cwd=repo).stdout == ""  # pruned
+    read_once(outside)
+
+
+def test_finish_from_a_detached_head_says_it_is_on_no_branch(repo, outside):
+    tip, _, main = merged(outside, repo)
+    run("git", "switch", "-q", "--detach", "main", cwd=repo)
+    done = run("jalon", "finish", "7", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == f"pull request 7 merged: deleted branch 7-work (was {tip[:7]}); HEAD is on no branch\n"
+    assert branch(repo, "7-work") == "" and run("git", "rev-parse", "HEAD", cwd=repo).stdout.strip() == main
+
+
+@pytest.mark.parametrize("pr_state, cross, said", [
+    ("MERGED", False, None),
+    ("OPEN", False, "pull request 7 is open, not merged: nothing is changed"),
+    ("CLOSED", False, "pull request 7 is closed, not merged: nothing is changed"),
+    ("MERGED", True, "pull request 7's head is in another repository: nothing is changed"),
+])
+def test_finish_refuses_a_pull_request_that_is_not_merged_or_whose_head_is_elsewhere(repo, outside, pr_state, cross,
+                                                                                      said):
+    merged(outside, repo, state=pr_state, cross=cross)
+    before = snapshot(repo)
+    done = run("jalon", "finish", "7", cwd=repo)
+    read_once(outside)
+    if said is None:
+        assert done.returncode == 0 and branch(repo, "7-work") == "", done.stderr
+        return
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+    assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize("case", ["same", "missing", "tag only", "tag of the full name", "ahead", "behind", "changed",
+                                  "untracked", "untracked on main"])
+def test_finish_refuses_a_branch_that_is_not_the_merged_head_or_holds_changes(repo, outside, case):
+    tip, _, _ = merged(outside, repo)
+    if case in ("missing", "tag only", "tag of the full name"):
+        run("git", "switch", "-q", "main", cwd=repo)
+        run("git", "branch", "-q", "-D", "7-work", cwd=repo)
+        if case != "missing":  # git rev-parse would read either tag as refs/heads/7-work
+            run("git", "tag", "7-work" if case == "tag only" else "refs/heads/7-work", tip, cwd=repo)
+    if case == "ahead":
+        commit(repo, "more.txt", "a clean line\n", "more work")
+    if case == "behind":
+        run("git", "reset", "-q", "--hard", "HEAD~1", cwd=repo)
+    if case == "changed":
+        (repo / "work.txt").write_text("a changed line\n")
+    if case == "untracked on main":
+        run("git", "switch", "-q", "main", cwd=repo)
+    if case.startswith("untracked"):
+        (repo / "new.txt").write_text("a clean line\n")
+    here = branch(repo, "7-work")
+    before = snapshot(repo)
+    done = run("jalon", "finish", "7", cwd=repo)
+    read_once(outside)
+    if case in ("same", "untracked on main"):
+        assert done.returncode == 0 and branch(repo, "7-work") == "", done.stderr
+        return
+    said = {"missing": "this clone has no branch 7-work", "tag only": "this clone has no branch 7-work",
+            "tag of the full name": "this clone has no branch 7-work",
+            "ahead": f"branch 7-work is at {here}, not at pull request 7's head {tip}",
+            "behind": f"branch 7-work is at {here}, not at pull request 7's head {tip}",
+            "changed": "git status shows changes on branch 7-work",
+            "untracked": "git status shows changes on branch 7-work"}[case]
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}: nothing is changed\n")
+    assert snapshot(repo) == before
+
+
+def test_finish_stops_where_the_base_branch_cannot_fast_forward(repo, outside):
+    tip, _, _ = merged(outside, repo)
+    run("git", "switch", "-q", "main", cwd=repo)
+    local = commit(repo, "local.txt", "a clean line\n", "a commit the remote lacks")
+    done = run("jalon", "finish", "7", cwd=repo)
+    assert done.returncode == 1 and done.stderr.startswith("jalon: refused: git merge --ff-only refs/remotes/origin/main:")
+    assert branch(repo, "7-work") == tip and branch(repo, "main") == local
+    read_once(outside)
+
+
+def test_finish_stops_where_another_worktree_has_the_branch_checked_out(repo, outside, tmp_path):
+    tip, squash, _ = merged(outside, repo)
+    run("git", "switch", "-q", "main", cwd=repo)
+    assert run("git", "worktree", "add", "-q", tmp_path / "other", "7-work", cwd=repo).returncode == 0
+    done = run("jalon", "finish", "7", cwd=repo)
+    assert done.returncode == 1 and done.stderr.startswith("jalon: refused: git branch -D 7-work:")
+    assert "used by worktree" in done.stderr
+    assert branch(repo, "7-work") == tip and branch(repo, "main") == squash
+    read_once(outside)
+
+
+# finish: the answers to the first read of its pull request.
+
+def test_finish_keeps_a_branch_the_fetch_itself_moved(repo, outside):
+    tip, _, _ = merged(outside, repo)
+    run("git", "switch", "-q", "-c", "other", cwd=repo)
+    moved = commit(repo, "more.txt", "a clean line\n", "work no pull request merged")
+    url = run("git", "remote", "get-url", "origin", cwd=repo).stdout.strip()
+    assert run("git", "push", "-q", url, f"{moved}:refs/heads/continued", cwd=repo).returncode == 0
+    run("git", "config", "--add", "remote.origin.fetch", "+refs/heads/continued:refs/heads/7-work", cwd=repo)
+    done = run("jalon", "finish", "7", cwd=repo)
+    assert done.returncode == 1 and done.stdout == "", done.stdout
+    assert done.stderr == (f"jalon: refused: branch 7-work moved from {tip} to {moved} while git fetched: "
+                           "it is kept\n")
+    assert branch(repo, "7-work") == moved
+    read_once(outside)
+
+
+def test_finish_refusing_uncommitted_changes_leaves_the_index_as_it_was(repo, outside):
+    merged(outside, repo)
+    (repo / "work.txt").write_text("a changed line\n")
+    os.utime(repo / "first.txt", (1, 1))  # same content, another time: a plain git status would refresh the index
+    index = (repo / ".git" / "index").read_bytes()
+    done = run("jalon", "finish", "7", cwd=repo)
+    assert done.returncode == 1 and "git status shows changes on branch 7-work" in done.stderr
+    assert (repo / ".git" / "index").read_bytes() == index

@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import commit, leak, park, start, status
+from . import commit, finish, leak, park, start, status
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -54,6 +54,9 @@ def _parser() -> argparse.ArgumentParser:
     started.add_argument("number", type=int, help="the issue")
     started.add_argument("--name", help="the branch's name after `<number>-`, when the issue has no linked branch")
 
+    finished = commands.add_parser("finish", help="delete a merged pull request's branch here, onto its base branch")
+    finished.add_argument("number", type=int, help="the pull request")
+
     posted = commands.add_parser("status", help="post jalon/tests or jalon/title on a pull request's head commit")
     posts = posted.add_subparsers(dest="verb", required=True)
     posts.add_parser("tests", help="run the tests the default branch declares, here, and post jalon/tests"
@@ -97,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
                 commit.branch()
             case "start", _:
                 print(start.start(args.number, args.name))
+            case "finish", _:
+                print(finish.finish(args.number))
             case "status", "tests":
                 return status.tests(args.number)
             case "status", "title":
