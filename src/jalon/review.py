@@ -4,7 +4,8 @@ The pull request, the one issue it closes and that issue's parent are read live 
 cloned from its address at the pull request's head into a new folder, and `codex exec` runs in that clone with the
 words of `TEMPLATE`, which no author edits: the pull request's description is the author's account of the change.
 A verdict counts only when Codex exits 0, its events hold `turn.completed` and the report's last line is a verdict
-line; anything else is no verdict. The folder keeps the words, the events and the report.
+line; anything else is no verdict. The folder keeps the words, the events and the report and, on a verdict, the
+round's record: the report as written and what was measured, for whoever ran the read to post on the pull request.
 """
 
 from __future__ import annotations
@@ -113,6 +114,13 @@ def review(number: int, model: str, effort: str) -> int:
     usage = next((event["usage"] for event in events if event.get("type") == "turn.completed"), None)
     print(text, end="")
     if run.returncode == 0 and usage and last in VERDICTS:
+        block = {"jalon": "review", "pull_request": number, "head": pull["headRefOid"], "reviewer": "codex",
+                 "model": model, "effort": effort, "verdict": last.removeprefix("VERDICT: "), "wall_seconds": round(wall),
+                 "tokens": {key: usage.get(f"{key}_tokens") for key in ("input", "cached_input", "output")}}
+        (folder / "record.md").write_text(
+            f"One read of this pull request at `{pull['headRefOid']}`, by `{model}` at `{effort}`, run by "
+            f"`jalon review`. The reviewer's report, as written:\n\n{text}\n\n```json\n{json.dumps(block)}\n```\n",
+            encoding="utf-8")
         print(f"jalon: {last} from {model} at {effort} in {wall:.0f} s; tokens: {usage.get('input_tokens')} input, "
               f"{usage.get('cached_input_tokens')} cached, {usage.get('output_tokens')} output; kept in {folder}",
               file=sys.stderr)

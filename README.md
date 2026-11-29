@@ -20,7 +20,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone and brings it onto the base branch at the remote's commit, after refusing a branch that is not the merged head; changes nothing on GitHub. |
-| `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, and prints the report and its verdict; posts nothing. |
+| `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, and keeps the round's record for whoever ran it to post; posts nothing. |
 
 ## The private list
 
@@ -327,8 +327,8 @@ body and, for an issue, every comment with its author and time. The words
 the reviewer is handed are one template, in `src/jalon/review.py`, filled
 with the repository's name, the head commit, the base commit (`git
 merge-base` of the default branch and the head, in the clone), the issue's
-number and the names of the files beside the clone; nothing the author
-writes changes them, and the pull request's description is the author's
+number and the names of the files beside the clone; no option, issue or
+description changes them, and the pull request's description is the author's
 account of the change. They send the reviewer to the rules in `AGENTS.md` as
 the default branch holds it, ask for each "Done when" line of the issue to be
 ruled met, not met or unclear, say that only a missed line or a broken rule
@@ -350,9 +350,34 @@ or Codex's exit code, names the folder, and exits 1. Measured with the Codex
 CLI 0.171.0-alpha.13.2, a run that the reviewer's own service cuts ends that
 way, in `turn.failed` with the service's message, exit 1 and an empty report.
 
+On a verdict the folder also keeps `record.md`, the round's record, written
+to be one comment on the pull request: the line ``One read of this pull
+request at `<head commit>`, by `<model>` at `<effort>`, run by `jalon
+review`. The reviewer's report, as written:``, the report byte for byte, and
+a fenced `json` block of one line, an object of what the command measured.
+Its keys, in this order: `jalon`, always `"review"`; `pull_request`, the
+number; `head`, the head commit in full; `reviewer`, always `"codex"`;
+`model` and `effort`, as given; `verdict`, `"clean to advance"` or `"changes
+requested"`; `wall_seconds`, a whole number; and `tokens`, with `input`,
+`cached_input` and `output` as `turn.completed` gave them. A run with no
+verdict leaves no record.
+
+`jalon review` posts nothing. Whoever ran the read posts the record, at once
+and as written, as one comment on the pull request; on a repository that is
+not private it passes the private list first:
+
+    jalon leak text < <folder>/record.md
+    gh pr comment <n> --body-file <folder>/record.md
+
+A record the private list refuses is neither posted nor edited: the
+reviewer's words are not the author's to change.
+
 Its limits:
 
 - the Codex CLI must be on `PATH`; it was measured with 0.171.0-alpha.13.2;
+- the template is the one of the `jalon` that runs the read. In jalon's own
+  repository the read runs from the checkout at the pull request's head, so
+  a pull request that edits the template is read with its own words;
 - the clone is made by git from the repository's address: a repository that
   needs credentials is cloned only where git has them;
 - the rules are read from `AGENTS.md`, whatever the repository calls its own;

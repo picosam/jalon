@@ -1487,6 +1487,13 @@ def test_review_runs_one_read_in_a_clone_at_the_head_and_prints_its_verdict(repo
     assert (folder / "beside" / "ISSUE-1.md").read_text() == "# The whole\n\nAll of it.\n"
     assert (folder / "beside" / "PR-23.md").read_text() == "# change: the work\n\nCloses #7.\n\nWhat changed, and why.\n"
     assert (folder / "events.jsonl").read_text() == events(FINISHED)
+    # The round's record, whole: the wall time, a whole number, is the one part a run does not fix.
+    assert re.sub(r'"wall_seconds": \d+,', '"wall_seconds": N,', (folder / "record.md").read_text()) == (
+        f"One read of this pull request at `{tip}`, by `a-model` at `high`, run by `jalon review`. The reviewer's "
+        f"report, as written:\n\n{report}\n\n```json\n"
+        f'{{"jalon": "review", "pull_request": 23, "head": "{tip}", "reviewer": "codex", "model": "a-model", '
+        '"effort": "high", "verdict": "clean to advance", "wall_seconds": N, '
+        '"tokens": {"input": 649983, "cached_input": 579712, "output": 9459}}\n```\n')
     assert calls(outside, "") == [  # reads only, of this checkout's repository: GH_REPO is left out
         "repo view --json url --jq .url",
         f"pr view 23 --repo {address} --json title,body,headRefOid,closingIssuesReferences",
@@ -1507,6 +1514,7 @@ def test_review_without_a_verdict_exits_1_and_says_why(repo, outside, reviewer, 
     done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo)
     assert done.returncode == 1 and done.stdout == printed
     assert done.stderr == f"jalon: no verdict: {said}; kept in {folder_of(tmp_path)}\n"
+    assert not (folder_of(tmp_path) / "record.md").exists()
     assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))
 
 
