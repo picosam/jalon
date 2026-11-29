@@ -12,7 +12,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | Piece | What it does |
 |---|---|
 | `skills/scope/` | The `scope` skill: narrows a conversation to one issue an agent can pick up, with nine sections, a checkable "Done when" and a review depth. |
-| `jalon park file` | Files one issue, after checking the nine sections. The check catches a forgotten section or "Done when" line; it is not a guard against hidden or oddly formatted text, and a person reads every issue before it is filed. Without `--repo` it files into the checkout's repository, host included, read with `GH_REPO` left out. |
+| `jalon park file` | Files one issue, after checking the nine sections. The check catches a forgotten section or "Done when" line; it is not a guard against hidden or oddly formatted text, and a person approves every issue before it is filed. Without `--repo` it files into the checkout's repository, host included, read with `GH_REPO` left out. |
 | `jalon park close` | Records a decision GitHub shows closed as completed: its record in `decisions/` at the top of the checkout, with one line in `decisions/index.jsonl`. It refuses an open issue and changes nothing on GitHub. A decision it replaces loses its record through `git rm` on `decisions/<number>-*.md`, whose own lines say what was removed; a removal is left staged, and if git refuses, jalon stops and writes no record. A close that finds a record (or its `.part` file) or a line already there for the decision refuses and names it; a person reconciles it with git. With `--repo`, the repository the issue was closed in, it refuses one that is not the checkout's. |
 | `jalon leak text\|dir\|commits` | Refuses a text, a folder or a range of commits that holds a secret or a name on the machine's private list. In a folder: every text file's content, every file name and link target. In commits: the objects a push of them would send, each read whole as git stores it, with no patch in between: each new file, every path of each commit, and each commit's or tag's own text. A file that is not text is named in the output as not read. |
 | `jalon push` | `git push` with that check forced on, on what the destination does not hold, ref names and tags included; an option that skips hooks is refused, and the repository's own pre-push hook still runs. |
@@ -195,11 +195,8 @@ statuses from any source, administrators included, and no pull request:
 
 So a branch of several commits that is to land as one is squashed on the
 branch itself, which makes the one commit the pull request's head, and pushed
-with a forced push of that branch before the statuses are posted:
-
-    git reset --soft "$(git merge-base origin/<default branch> HEAD)"
-    git commit
-    jalon push --force-with-lease origin <branch>
+with a forced push of that branch before the statuses are posted. The steps
+this repository follows are in `AGENTS.md`.
 
 Measured with git 2.54.0, in a clone that has placed the hooks of "Checking
 commits": `git merge --squash` on the default branch and then `git commit` is
@@ -446,14 +443,8 @@ requested"`; `wall_seconds`, a whole number; and `tokens`, with `input`,
 verdict leaves no record.
 
 `jalon review` posts nothing. Whoever ran the read posts the record, at once
-and as written, as one comment on the pull request; on a repository that is
-not private it passes the private list first:
-
-    jalon leak text < <folder>/record.md
-    gh pr comment <n> --body-file <folder>/record.md
-
-A record the private list refuses is neither posted nor edited: the
-reviewer's words are not the author's to change.
+and as written, as one comment on the pull request. The steps this repository
+follows are in `AGENTS.md`.
 
 Its limits:
 
