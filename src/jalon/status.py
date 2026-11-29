@@ -1,4 +1,4 @@
-"""status: post `jalon/tests` and `jalon/title` on a pull request's head commit.
+"""status: post `jalon/tests`, `jalon/title` and `jalon/review` on a pull request's head commit.
 
 The tests are the commands listed under `[tests]` in `jalon.toml`, read as the
 repository's default branch holds it on GitHub, so a pull request cannot change
@@ -6,7 +6,8 @@ the commands that judge it. They run in this checkout, which must be clean and
 at the pull request's head. The title is checked against the private list on a
 repository that is not private, and against the vocabulary the default branch
 declares under `[commits]`; every description sent to a repository that is not
-private passes the private list first.
+private passes the private list first. The review status is posted on the
+maintainer's word, quoted in a comment.
 """
 
 from __future__ import annotations
@@ -135,4 +136,34 @@ def title(number: int) -> int:
               f"The title does not read as {DECLARATION} [commits] allows; posted by jalon status title")
         return 1
     _post(repo, pull["headRefOid"], "jalon/title", "success", f"The title passes {checked}; posted by jalon status title")
+    return 0
+
+
+REVIEWED = "On the maintainer's word, quoted in a comment on the pull request; posted by jalon status review"
+
+
+def review(number: int, word: str) -> int:
+    """Post `jalon/review` on pull request `number`'s head on the maintainer's word: one comment quoting the words,
+    then the status. Nothing here checks who said them. On a repository that is not private, nothing is posted
+    unless the name GitHub would sign a squash commit with passes the private list."""
+    if not word.strip():
+        raise Refused("--word is empty: jalon/review is posted on the maintainer's word, quoted")
+    repo = _repository()
+    pull = _pull(repo, number)
+    if pull["state"] != "OPEN":
+        raise Refused(f"pull request {number} is {pull['state'].lower()}, not open: nothing is posted")
+    head = pull["headRefOid"]
+    comment = (f"`jalon/review` is posted on `{head[:7]}` on the maintainer's word:\n\n> "
+               + word.replace("\n", "\n> ") + "\n\nPosted by `jalon status review`.")
+    if leak.is_public(repo):
+        user = json.loads(_gh("api", "user", "--hostname", _api(repo)[0], env=_here()))
+        try:
+            leak.check_text(user.get("name") or user["login"])  # an account with no profile name signs with its login
+        except Refused as refusal:
+            raise Refused(f"the name GitHub would sign a squash commit with: {refusal}") from None
+        leak.check_text(word)  # as given: the quote mark before each line of the comment can break a match
+        leak.check_text(comment)
+        leak.check_text(REVIEWED)  # before the comment: a refused description would leave a comment with no status
+    _gh("pr", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here())
+    _post(repo, head, "jalon/review", "success", REVIEWED)
     return 0
