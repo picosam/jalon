@@ -4,7 +4,8 @@ jalon carries a piece of work from a scoped GitHub issue to a merged, deployed
 change. GitHub is the record and the gate; jalon is thin commands over `gh`
 and git, and one skill.
 
-It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency.
+It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
+`jalon review` also needs the Codex CLI.
 
 ## What is here so far
 
@@ -19,6 +20,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency.
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone and brings it onto the base branch at the remote's commit, after refusing a branch that is not the merged head; changes nothing on GitHub. |
+| `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, and prints the report and its verdict; posts nothing. |
 
 ## The private list
 
@@ -302,6 +304,63 @@ was edited, and the commit's statuses and the pull request's checks still
 showed `jalon/title` as `success`. A title edited after the post is not
 checked until `jalon status title` runs again.
 
+## Reading a pull request
+
+`jalon review <n> --model <model> --effort <effort>` runs one reviewer's read
+of pull request `<n>` of the checkout's repository (read with `GH_REPO` left
+out), on this machine, and posts nothing: no status, no comment. Whoever runs
+it names the reviewer's model and effort.
+
+It reads, through `gh`, the pull request (`gh pr view <n> --json
+title,body,headRefOid,closingIssuesReferences`), the one issue GitHub records it
+as closing, and that issue's parent where it has one (`gh issue view <number>
+--json title,body,comments,parent`), as GitHub holds them at that moment. It
+refuses, making no folder and running no reviewer, a pull request recorded as
+closing no issue or more than one, and a machine where `codex` is not on
+`PATH`.
+
+It then makes one new folder under the system's temporary folder, clones the
+repository from its address into `clone` there, and checks out the pull
+request's head commit, detached. Beside it, in `beside`, it writes each issue
+as `ISSUE-<number>.md` and the pull request as `PR-<n>.md`: the title, the
+body and, for an issue, every comment with its author and time. The words
+the reviewer is handed are one template, in `src/jalon/review.py`, filled
+with the repository's name, the head commit, the base commit (`git
+merge-base` of the default branch and the head, in the clone), the issue's
+number and the names of the files beside the clone; nothing the author
+writes changes them, and the pull request's description is the author's
+account of the change. They send the reviewer to the rules in `AGENTS.md` as
+the default branch holds it, ask for each "Done when" line of the issue to be
+ruled met, not met or unclear, say that only a missed line or a broken rule
+blocks and that a clean verdict may carry notes, and ask for a report that
+ends with `VERDICT: clean to advance` or `VERDICT: changes requested`.
+
+The reviewer is `codex exec -m <model> -c model_reasoning_effort=<effort> -s
+workspace-write -C <folder>/clone --json -o <folder>/report.md -`, with the
+words on its standard input, under whichever account the Codex CLI is
+signed in to on this machine. The folder keeps `words.md`, the events
+(`events.jsonl`), Codex's standard error (`stderr.txt`) and the report
+(`report.md`). The report is printed on standard output. A verdict counts only
+when Codex exits 0, its events hold `turn.completed` and the report's last line
+is one of the two verdict lines: then one line on standard error gives the
+verdict, the model and effort, the wall time, the input, cached and output
+tokens of `turn.completed`, and the folder, and the command exits 0. Anything
+else is no verdict: it says why, the message of the last `turn.failed` event
+or Codex's exit code, names the folder, and exits 1. Measured with the Codex
+CLI 0.171.0-alpha.13.2, a run that the reviewer's own service cuts ends that
+way, in `turn.failed` with the service's message, exit 1 and an empty report.
+
+Its limits:
+
+- the Codex CLI must be on `PATH`; it was measured with 0.171.0-alpha.13.2;
+- the clone is made by git from the repository's address: a repository that
+  needs credentials is cloned only where git has them;
+- the rules are read from `AGENTS.md`, whatever the repository calls its own;
+- a head the clone does not hold, as with a pull request from another
+  repository, stops at git's own refusal, after the folder is made;
+- an issue or a description edited while the reviewer runs is read as it was
+  when the command began.
+
 ## Checking commits
 
 A squash merge records the pull request's title as the commit's subject, so
@@ -388,8 +447,9 @@ in the project): the built package carries the commands only, not the skill.
     uv run --python 3.15 pytest
 
 Tests call the code from inside. `tests/test_outside.py` is the exception: it
-runs the real command in a scratch repository with a stand-in `gh`, once for
-each command's main path and once for each refusal that guards a boundary.
+runs the real command in a scratch repository with a stand-in `gh` (and, for
+`jalon review`, a stand-in `codex`), once for each command's main path and
+once for each refusal that guards a boundary.
 `tests/test_alone.py` runs a copy of the folder's tests elsewhere and fails
 if one of the Python processes it observes opens a file under this repository
 or the user's home. It does not observe the hook `jalon push` hands to git,

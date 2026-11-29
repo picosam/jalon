@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import commit, finish, leak, park, start, status
+from . import commit, finish, leak, park, review, start, status
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -62,6 +62,11 @@ def _parser() -> argparse.ArgumentParser:
                      ).add_argument("number", type=int, help="the pull request")
     posts.add_parser("title", help="check the title against the private list and post jalon/title"
                      ).add_argument("number", type=int, help="the pull request")
+
+    reviewed = commands.add_parser("review", help="run one reviewer's read of a pull request here; nothing is posted")
+    reviewed.add_argument("number", type=int, help="the pull request")
+    reviewed.add_argument("--model", required=True, help="the reviewer's model, as codex exec -m takes it")
+    reviewed.add_argument("--effort", required=True, help="the reviewer's reasoning effort")
     return top
 
 
@@ -105,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
                 return status.tests(args.number)
             case "status", "title":
                 return status.title(args.number)
+            case "review", _:
+                return review.review(args.number, args.model, args.effort)
     except leak.Refused as refusal:
         print(f"jalon: refused: {refusal}", file=sys.stderr)
         return 1
