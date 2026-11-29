@@ -19,8 +19,9 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon status tests\|title\|review` | Posts `jalon/tests`, `jalon/title` or `jalon/review` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout; the title against the private list and the declared vocabulary; or the maintainer's word, quoted in a comment. |
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
+| `jalon open` | Opens one ready pull request from the branch `HEAD` is on, against the default branch, with a body that opens with the line closing its issue; on a repository that is not private the title and the body pass the private list first. It refuses a branch `origin` does not hold at `HEAD`'s commit, pushes nothing and posts no status. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone and brings it onto the base branch at the remote's commit, after refusing a branch that is not the merged head; changes nothing on GitHub. |
-| `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, and keeps the round's record for whoever ran it to post; posts nothing. |
+| `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, keeps the round's record and posts it as one comment on the pull request; posts no status. |
 
 ## The private list
 
@@ -269,6 +270,36 @@ overwritten and a branch checked out in another worktree, and carries other
 uncommitted changes and untracked files onto the branch. A refusal there stops
 `jalon start` before the comment.
 
+## Opening a pull request
+
+`jalon open <n> --title "<title>" --body-file <file>` opens the pull request
+that closes issue `<n>` of the checkout's repository (read with `GH_REPO` left
+out), from the branch `HEAD` is on.
+
+It reads the repository's default branch (`gh repo view <address> --json
+defaultBranchRef`), the commit `origin` holds the branch at (`git ls-remote
+origin refs/heads/<branch>`) and the body file, as UTF-8. It sends one call,
+`gh pr create --repo <address> --base <default branch> --head <branch> --title
+<title> --body-file -`, whose body is the line `Closes #<n>`, an empty line,
+then the file's text. The pull request is ready, not a draft, and its address
+is printed. On a repository that is not private, the title and the whole body
+pass the private list before anything is created; on a private one they are
+sent unchecked.
+
+It refuses, creating nothing, a `HEAD` on no branch, a `HEAD` on the default
+branch, a branch `origin` does not hold at `HEAD`'s commit, whether it was
+never pushed or holds another commit there, a body file it cannot read, and,
+on a repository that is not private, a title or a body the private list
+refuses.
+
+Its limits:
+
+- it pushes nothing: the branch is pushed first, with `jalon push`;
+- it posts no status;
+- it does not judge the title against the declared vocabulary: `jalon status
+  title` does, once the pull request is open;
+- it adds the closing line whatever the body file holds.
+
 ## Finishing a merged pull request's work
 
 `jalon finish <n>` ends the work of pull request `<n>` of the checkout's
@@ -388,8 +419,9 @@ Its limits:
 
 `jalon review <n> --model <model> --effort <effort>` runs one reviewer's read
 of pull request `<n>` of the checkout's repository (read with `GH_REPO` left
-out), on this machine, and posts nothing: no status, no comment. Whoever runs
-it names the reviewer's model and effort.
+out), on this machine, and on a verdict posts the round's record as one comment
+on the pull request. It posts no status. Whoever runs it names the reviewer's
+model and effort.
 
 It reads, through `gh`, the pull request (`gh pr view <n> --json
 title,body,headRefOid,closingIssuesReferences`), the one issue GitHub records it
@@ -424,7 +456,8 @@ signed in to on this machine. The folder keeps `words.md`, the events
 when Codex exits 0, its events hold `turn.completed` and the report's last line
 is one of the two verdict lines: then one line on standard error gives the
 verdict, the model and effort, the wall time, the input, cached and output
-tokens of `turn.completed`, and the folder, and the command exits 0. Anything
+tokens of `turn.completed`, and the folder, and the record is posted, as said
+below. Anything
 else is no verdict: it says why, the message of the last `turn.failed` event
 or Codex's exit code, names the folder, and exits 1. Measured with the Codex
 CLI 0.171.0-alpha.13.2, a run that the reviewer's own service cuts ends that
@@ -442,9 +475,16 @@ requested"`; `wall_seconds`, a whole number; and `tokens`, with `input`,
 `cached_input` and `output` as `turn.completed` gave them. A run with no
 verdict leaves no record.
 
-`jalon review` posts nothing. Whoever ran the read posts the record, at once
-and as written, as one comment on the pull request. The steps this repository
-follows are in `AGENTS.md`.
+Once it has printed the verdict's line on standard error, `jalon review` posts
+the record as one comment on the pull request, with `gh pr comment <n> --repo
+<address> --body-file <folder>/record.md`, and exits 0. On a repository that
+is not private the record passes the private list first. A record the list
+refuses is not posted: the command exits 1, its message names the folder, and
+`record.md` stays there as written. It is not edited, and not posted another
+way: the reviewer's words are not the author's to change. On a private
+repository the record is posted unchecked. A run with no verdict posts
+nothing. The command posts no status: `jalon/review` is posted by `jalon
+status review`. The steps this repository follows are in `AGENTS.md`.
 
 Its limits:
 

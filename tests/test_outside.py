@@ -159,6 +159,20 @@ def test_park_close_names_no_other_repository(outside, alone):
     assert calls(outside, "issue view")[0].startswith("issue view 7 --repo https://github.com/owner/name ")
 
 
+@pytest.mark.parametrize("address, named, recorded", [("https://github.com/owner/name", "owner/name", True),
+                                                      ("https://github.com/owner/name", "owner/other", False),
+                                                      ("https://ghe.example.org/owner/name", "owner/name", False)])
+def test_park_close_takes_owner_and_name_for_a_repository_on_github_com_alone(outside, alone, address, named, recorded):
+    decision(outside, alone)
+    answer(outside, "repo-url", address + "\n")
+    done = run("jalon", "park", "close", "7", "--record-file", "record.md", "--name", "which-option", "--repo", named)
+    assert (done.returncode == 0) is recorded, done.stderr
+    assert (alone / "decisions/7-which-option.md").exists() is recorded
+    if not recorded:
+        assert f"closed in {named}, but this checkout's repository is {address}" in done.stderr
+        assert calls(outside, "issue view") == []
+
+
 def files_under(folder):
     """Every file of the checkout, and git's index among them."""
     return {path: path.read_bytes() for path in folder.rglob("*")
@@ -1466,7 +1480,7 @@ def test_finish_refusing_uncommitted_changes_leaves_the_index_as_it_was(repo, ou
     assert (repo / ".git" / "index").read_bytes() == index
 
 
-# review: one read of a pull request, run here with a stand-in codex; nothing is posted.
+# review: one read of a pull request, run here with a stand-in codex; on a verdict its record is posted.
 
 WARNING = {"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "a configuration warning"}}
 FINISHED = [{"type": "thread.started", "thread_id": "t"}, WARNING, {"type": "turn.started"},
@@ -1511,8 +1525,8 @@ def folder_of(tmp_path):
     return folder
 
 
-def test_review_runs_one_read_in_a_clone_at_the_head_and_prints_its_verdict(repo, outside, reviewer, opened,
-                                                                            tmp_path):
+def test_review_runs_one_read_in_a_clone_at_the_head_prints_its_verdict_and_posts_its_record(
+        repo, outside, reviewer, opened, tmp_path, private_list):
     tip, main, address = opened
     report = "## Done when\r\n\n- met.\n\nVERDICT: clean to advance\n"
     (reviewer / "report").write_bytes(report.encode())  # one line break as CRLF: the record keeps it
@@ -1546,10 +1560,41 @@ def test_review_runs_one_read_in_a_clone_at_the_head_and_prints_its_verdict(repo
         f'{{"jalon": "review", "pull_request": 23, "head": "{tip}", "reviewer": "codex", "model": "a-model", '
         '"effort": "high", "verdict": "clean to advance", "wall_seconds": N, '
         '"tokens": {"input": 649983, "cached_input": 579712, "output": 9459}}\n```\n')
-    assert calls(outside, "") == [  # reads only, of this checkout's repository: GH_REPO is left out
+    assert calls(outside, "") == [  # reads of this checkout's repository, GH_REPO left out, then the one post
         "repo view --json url --jq .url",
         f"pr view 23 --repo {address} --json title,body,headRefOid,closingIssuesReferences",
-        f"issue view 7 --repo {address} --json {READ}", f"issue view 1 --repo {address} --json {READ}"]
+        f"issue view 7 --repo {address} --json {READ}", f"issue view 1 --repo {address} --json {READ}",
+        f"repo view {address} --json visibility --jq .visibility GH_REPO=someone/else",  # named: GH_REPO is not read
+        f"pr comment 23 --repo {address} --body-file {folder / 'record.md'}"]  # the file the folder keeps, itself
+
+
+VERDICT = "## Done when\n\n- met.\n\nVERDICT: clean to advance\n"
+
+
+def test_review_does_not_post_a_record_the_list_refuses(repo, outside, reviewer, opened, tmp_path, private_list):
+    report = VERDICT.replace("met.", f"met, as {NAME} said.")
+    (reviewer / "report").write_text(report)
+    (reviewer / "events").write_text(events(FINISHED))
+    done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo)
+    folder = folder_of(tmp_path)
+    assert done.returncode == 1 and done.stdout == report and calls(outside, "pr comment") == []
+    verdict, refusal = done.stderr.split("\n", 1)  # the verdict line first, then the refusal
+    assert verdict.startswith("jalon: VERDICT: clean to advance from a-model at high in ")
+    assert refusal.startswith(f"jalon: refused: the record is not posted, and stays in {folder}:\n")
+    assert "private-name" in refusal
+    record = (folder / "record.md").read_text()
+    assert record.startswith("One read of this pull request at ") and f"as written:\n\n{report}\n\n```json\n" in record
+
+
+def test_review_on_a_private_repository_posts_the_record_with_no_list_on_the_machine(repo, outside, reviewer, opened,
+                                                                                     tmp_path):
+    answer(outside, "repo-view", "PRIVATE\n")
+    (reviewer / "report").write_text(VERDICT)
+    (reviewer / "events").write_text(events(FINISHED))
+    done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo)  # no list: none is read
+    assert done.returncode == 0, done.stderr
+    assert calls(outside, "pr comment") == [
+        f"pr comment 23 --repo {opened[2]} --body-file {folder_of(tmp_path) / 'record.md'}"]
 
 
 @pytest.mark.parametrize("case", ["cut", "no verdict line", "a blank line after the verdict"])
@@ -1567,7 +1612,7 @@ def test_review_without_a_verdict_exits_1_and_says_why(repo, outside, reviewer, 
     assert done.returncode == 1 and done.stdout == printed
     assert done.stderr == f"jalon: no verdict: {said}; kept in {folder_of(tmp_path)}\n"
     assert not (folder_of(tmp_path) / "record.md").exists()
-    assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))
+    assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))  # no post
 
 
 @pytest.mark.parametrize("case", ["closes none", "closes two", "no codex"])
@@ -1588,3 +1633,74 @@ def test_review_refuses_before_any_folder_or_reviewer(repo, outside, reviewer, o
     assert done.returncode == 1 and done.stderr == f"jalon: refused: {said}\n"
     assert not (reviewer / "args").exists() and list((tmp_path / "tmp").iterdir()) == []
     assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))
+
+
+# open: one pull request from the branch HEAD is on, which origin holds, closing its issue.
+
+CREATE = ("pr create --repo https://github.com/owner/name --base main --head 34-work --title change: the work "
+          "--body-file -")
+
+
+def pushed(repo, outside):
+    """Branch 34-work, one commit, which origin holds, in a checkout of owner/name whose default branch is main;
+    and a body file."""
+    run("git", "switch", "-q", "-c", "34-work", cwd=repo)
+    commit(repo, "work.txt", "a clean line\n", "the work")
+    assert run("git", "push", "-q", "origin", "34-work", cwd=repo).returncode == 0
+    answer(outside, "repo-url", "https://github.com/owner/name\n")
+    answer(outside, "repo-default", "main\n")
+    answer(outside, "pr-create", "https://github.com/owner/name/pull/35\n")
+    (repo / "body.md").write_text("What changed, and why.\n")
+
+
+def open_it(repo, title="change: the work", env=None):
+    return run("jalon", "open", "34", "--title", title, "--body-file", "body.md", cwd=repo, env=env)
+
+
+def test_open_creates_one_ready_pull_request_whose_body_closes_the_issue(repo, outside, private_list):
+    pushed(repo, outside)
+    (repo / "body.md").write_bytes(b"What changed,\r\nand why.\n")  # one line break as CRLF: the body keeps it
+    done = open_it(repo, env={"GH_REPO": "someone/else"})
+    assert (done.returncode, done.stdout) == (0, "https://github.com/owner/name/pull/35\n"), done.stderr
+    assert calls(outside, "pr ") == [CREATE]  # one call, no --draft, this checkout's repository: GH_REPO is left out
+    assert (outside / "stdin").read_bytes() == b"Closes #34\n\nWhat changed,\r\nand why.\n"
+    assert calls(outside, "repo view https") == [  # the default branch, read before; the visibility, with GH_REPO unread
+        "repo view https://github.com/owner/name --json defaultBranchRef --jq .defaultBranchRef.name",
+        "repo view https://github.com/owner/name --json visibility --jq .visibility GH_REPO=someone/else"]
+
+
+@pytest.mark.parametrize("where", ["title", "body"])
+def test_open_creates_nothing_when_the_list_refuses_the_title_or_the_body(repo, outside, private_list, where):
+    pushed(repo, outside)
+    if where == "body":
+        (repo / "body.md").write_text(f"What {NAME} asked for.\n")
+    done = open_it(repo, **({"title": f"change: what {NAME} asked for"} if where == "title" else {}))
+    assert done.returncode == 1 and "private-name" in done.stderr and calls(outside, "pr create") == []
+
+
+def test_open_on_a_private_repository_creates_it_with_no_list_on_the_machine(repo, outside):
+    pushed(repo, outside)
+    answer(outside, "repo-view", "PRIVATE\n")
+    done = open_it(repo)  # no list on this machine: none is read
+    assert done.returncode == 0 and calls(outside, "pr create") == [CREATE], done.stderr
+
+
+@pytest.mark.parametrize("case, said", [
+    ("on no branch", "HEAD is on no branch"), ("on the default branch", "HEAD is on main, the default branch"),
+    ("a commit origin lacks", "origin does not hold 34-work at "), ("never pushed", "origin does not hold 34-more at "),
+    ("no body file", "cannot read the body file")])
+def test_open_refuses_and_creates_nothing(repo, outside, private_list, case, said):
+    pushed(repo, outside)
+    if case == "on no branch":
+        run("git", "switch", "-q", "--detach", cwd=repo)
+    elif case == "on the default branch":
+        run("git", "switch", "-q", "main", cwd=repo)
+    elif case == "a commit origin lacks":
+        commit(repo, "more.txt", "a clean line\n", "more work")
+    elif case == "never pushed":
+        run("git", "switch", "-q", "-c", "34-more", cwd=repo)
+    else:
+        (repo / "body.md").unlink()
+    done = open_it(repo)
+    assert done.returncode == 1 and done.stderr.startswith(f"jalon: refused: {said}"), done.stderr
+    assert calls(outside, "pr create") == []

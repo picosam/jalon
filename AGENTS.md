@@ -64,12 +64,9 @@ places three hooks, as executable files in its hooks folder:
 
 Once a pull request is open, the maintainer is asked what it passes: no read, one read, or left open. Whoever built it says which it advises, and why.
 
-The answer "one read" is an agent-relayed review window for that pull request at that head. Whoever built the change runs `jalon review <n> --model <model> --effort <effort>` once, with the model and effort put to the maintainer in that same question, and posts the record at once and as written, after the private list:
+The answer "one read" is an agent-relayed review window for that pull request at that head. Whoever built the change runs `jalon review <n> --model <model> --effort <effort>` once, with the model and effort put to the maintainer in that same question. On a verdict `jalon review` posts the record on the pull request itself, as written, after the private list.
 
-    jalon leak text < <folder>/record.md
-    gh pr comment <n> --body-file <folder>/record.md
-
-A record the private list refuses is neither posted nor edited: the reviewer's words are not the author's to change.
+A record the private list refuses is not edited and not posted another way: the reviewer's words are not the author's to change.
 
 A change reaches `main` as one commit. Where its branch holds more, whoever built it squashes them into one before the last test run and pushes that commit to the branch with `jalon push --force-with-lease`. The maintainer grants that forced push for the branch of one's own pull request, and for nothing else.
 

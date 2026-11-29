@@ -66,7 +66,7 @@ for arg; do
 done
 key="$1-$2"
 [ -f "$GH_STANDIN/$1-$2-$3.out" ] && key="$1-$2-$3"  # an answer for one number, where one is set
-case "$*" in *"--json url"*) key=repo-url;; *"/contents/"*) key=api-contents;; *"/statuses/"*) key=api-statuses;; esac
+case "$*" in *"--json url"*) key=repo-url;; *"--json defaultBranchRef"*) key=repo-default;; *"/contents/"*) key=api-contents;; *"/statuses/"*) key=api-statuses;; esac
 code=0
 [ -f "$GH_STANDIN/$key.exit" ] && code=$(cat "$GH_STANDIN/$key.exit")
 [ -f "$GH_STANDIN/$key.out" ] && cat "$GH_STANDIN/$key.out"
@@ -112,7 +112,8 @@ def outside(tmp_path, monkeypatch):
     """What a test from outside needs on PATH: the real command under the
     name `jalon`, and a stand-in `gh`. Returns the stand-in's folder: write
     `<word>-<word>.out` and `.exit` there to set an answer (`repo-url` for the
-    read of the checkout's repository, `api-contents` for a file GitHub holds,
+    read of the checkout's repository, `repo-default` for its default branch,
+    `api-contents` for a file GitHub holds,
     `api-statuses` for a status posted); read `calls`. Like the installed
     script, the command does not look for modules in the folder it runs in
     (-P); it finds its own source first and hands PYTHONPATH on untouched."""

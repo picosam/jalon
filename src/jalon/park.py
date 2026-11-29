@@ -214,7 +214,8 @@ def close(number: int, record_file: Path, name: str, *, replaces: int | None = N
     is closed on GitHub first, on the user's word; this command refuses an
     open one and changes nothing on GitHub. The issue is read from this
     checkout's repository, and the folder must hold that repository's
-    decisions only; `repo`, the one the issue was closed in, must be it.
+    decisions only; `repo`, the one the issue was closed in, must be it: its
+    address, or `owner/name` where it is on github.com.
 
     A decision it replaces loses its record, and git removes it: `git rm`
     on `decisions/<replaces>-*.md`, before anything is written, and git's own
@@ -226,7 +227,7 @@ def close(number: int, record_file: Path, name: str, *, replaces: int | None = N
     is reconciled by a person, with git."""
     root = _root()
     repository = _repository()
-    if repo is not None and repo != repository:
+    if repo is not None and repo not in (repository, repository.removeprefix("https://github.com/")):
         raise Refused(f"#{number} was closed in {repo}, but this checkout's repository is {repository}: "
                       "record it in that repository's checkout")
     issue = _view(number, repository)
