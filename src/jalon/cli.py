@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import commit, finish, leak, park, review, start, status
+from . import commit, finish, leak, opening, park, review, start, status
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -31,7 +31,7 @@ def _parser() -> argparse.ArgumentParser:
     close.add_argument("--record-file", required=True, type=Path)
     close.add_argument("--name", required=True, help="the record's short name: decisions/<number>-<name>.md")
     close.add_argument("--replaces", type=int, help="an earlier decision this one replaces")
-    close.add_argument("--repo", help="the repository it was closed in, as `gh repo view --json url` prints it")
+    close.add_argument("--repo", help="the repository it was closed in: its address, or owner/name on github.com")
 
     leaked = commands.add_parser("leak", help="check that nothing private goes to a public repository")
     kinds = leaked.add_subparsers(dest="verb", required=True)
@@ -53,6 +53,11 @@ def _parser() -> argparse.ArgumentParser:
     started = commands.add_parser("start", help="check out an issue's linked branch here, making it if it has none")
     started.add_argument("number", type=int, help="the issue")
 
+    opened = commands.add_parser("open", help="open an issue's pull request from the branch HEAD is on")
+    opened.add_argument("number", type=int, help="the issue it closes")
+    opened.add_argument("--title", required=True)
+    opened.add_argument("--body-file", required=True, type=Path, help="the body, under the line that closes the issue")
+
     finished = commands.add_parser("finish", help="delete a merged pull request's branch here, onto its base branch")
     finished.add_argument("number", type=int, help="the pull request")
 
@@ -66,7 +71,7 @@ def _parser() -> argparse.ArgumentParser:
     word.add_argument("number", type=int, help="the pull request")
     word.add_argument("--word", required=True, help="the maintainer's words, as given")
 
-    reviewed = commands.add_parser("review", help="run one reviewer's read of a pull request here; nothing is posted")
+    reviewed = commands.add_parser("review", help="run one reviewer's read of a pull request here, and post its record")
     reviewed.add_argument("number", type=int, help="the pull request")
     reviewed.add_argument("--model", required=True, help="the reviewer's model, as codex exec -m takes it")
     reviewed.add_argument("--effort", required=True, help="the reviewer's reasoning effort")
@@ -107,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
                 commit.branch()
             case "start", _:
                 print(start.start(args.number))
+            case "open", _:
+                print(opening.open(args.number, args.title, args.body_file))
             case "finish", _:
                 print(finish.finish(args.number))
             case "status", "tests":

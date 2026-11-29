@@ -1,11 +1,12 @@
-"""review: one reviewer's read of a pull request, run here; its report is kept and printed, and nothing is posted.
+"""review: one reviewer's read of a pull request, run here; its report is kept and printed, and its record posted.
 
 The pull request, the one issue it closes and that issue's parent are read live through `gh`. The repository is
 cloned from its address at the pull request's head into a new folder, and `codex exec` runs in that clone with the
 words of `TEMPLATE`, which no option, issue or description changes: the description is its author's account.
 A verdict counts only when Codex exits 0, its events hold `turn.completed` and the report's last line is a verdict
 line; anything else is no verdict. The folder keeps the words, the events and the report and, on a verdict, the
-round's record: the report as written and what was measured, for whoever ran the read to post on the pull request.
+round's record: the report as written and what was measured. The record is then posted as one comment on the pull
+request, after the private list on a repository that is not private; a record the list refuses stays in the folder.
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ def _issue(url: str) -> dict:
 
 
 def review(number: int, model: str, effort: str) -> int:
-    """Run one read of pull request `number` here; returns 0 on a verdict, 1 on none."""
+    """Run one read of pull request `number` here; returns 0 once a verdict's record is posted, 1 on no verdict."""
     if (codex := shutil.which("codex")) is None:
         raise Refused("codex is not on PATH")
     repo = _repository()
@@ -124,6 +125,12 @@ def review(number: int, model: str, effort: str) -> int:
         print(f"jalon: {last} from {model} at {effort} in {wall:.0f} s; tokens: {usage.get('input_tokens')} input, "
               f"{usage.get('cached_input_tokens')} cached, {usage.get('output_tokens')} output; kept in {folder}",
               file=sys.stderr)
+        if leak.is_public(repo):
+            try:
+                leak.check_text((folder / "record.md").read_text(encoding="utf-8", newline=""))
+            except Refused as refusal:
+                raise Refused(f"the record is not posted, and stays in {folder}:\n{refusal}") from None
+        _gh("pr", "comment", str(number), "--repo", repo, "--body-file", str(folder / "record.md"), env=_here())
         return 0
     failed = [(event.get("error") or {}).get("message") for event in events if event.get("type") == "turn.failed"]
     why = failed[-1] if failed else f"codex exited {run.returncode}" + ("" if usage else ", with no turn completed") \
