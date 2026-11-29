@@ -46,6 +46,8 @@ and this clone's hooks check it.
 
 Once a pull request is open, the maintainer is asked what it passes: no read, one read, or left open. Whoever built it says which it advises, and why.
 
+A change reaches `main` as one commit. Where its branch holds more, whoever built it squashes them into one before the last test run and pushes that commit to the branch with `jalon push --force-with-lease`. The maintainer grants that forced push for the branch of one's own pull request, and for nothing else.
+
 `jalon status review <n> --word "<words>"` posts `jalon/review`. It is run only on the maintainer's word, given for that pull request at that head, and it quotes the words on the pull request.
 
-The maintainer arms the merge by hand when the pull request opens, once the name GitHub would sign the squash commit with has passed `jalon leak text`; GitHub merges when the three statuses are on the head.
+On that same word, once the three statuses are on the head, whoever built the change pushes the head commit to `main`: `jalon push origin <sha>:refs/heads/main`. GitHub then shows the pull request as merged, deletes its branch and closes its issue. No merge is armed, and none is run from the pull request.

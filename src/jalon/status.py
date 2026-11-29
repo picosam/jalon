@@ -144,8 +144,8 @@ REVIEWED = "On the maintainer's word, quoted in a comment on the pull request; p
 
 def review(number: int, word: str) -> int:
     """Post `jalon/review` on pull request `number`'s head on the maintainer's word: one comment quoting the words,
-    then the status. Nothing here checks who said them. On a repository that is not private, nothing is posted
-    unless the name GitHub would sign a squash commit with passes the private list."""
+    then the status. Nothing here checks who said them. On a repository that is not private, the words, the
+    comment and the description pass the private list first."""
     if not word.strip():
         raise Refused("--word is empty: jalon/review is posted on the maintainer's word, quoted")
     repo = _repository()
@@ -156,11 +156,6 @@ def review(number: int, word: str) -> int:
     comment = (f"`jalon/review` is posted on `{head[:7]}` on the maintainer's word:\n\n> "
                + word.replace("\n", "\n> ") + "\n\nPosted by `jalon status review`.")
     if leak.is_public(repo):
-        user = json.loads(_gh("api", "user", "--hostname", _api(repo)[0], env=_here()))
-        try:
-            leak.check_text(user.get("name") or user["login"])  # an account with no profile name signs with its login
-        except Refused as refusal:
-            raise Refused(f"the name GitHub would sign a squash commit with: {refusal}") from None
         leak.check_text(word)  # as given: the quote mark before each line of the comment can break a match
         leak.check_text(comment)
         leak.check_text(REVIEWED)  # before the comment: a refused description would leave a comment with no status

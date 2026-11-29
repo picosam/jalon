@@ -16,7 +16,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon park close` | Records a decision GitHub shows closed as completed: its record in `decisions/` at the top of the checkout, with one line in `decisions/index.jsonl`. It refuses an open issue and changes nothing on GitHub. A decision it replaces loses its record through `git rm` on `decisions/<number>-*.md`, whose own lines say what was removed; a removal is left staged, and if git refuses, jalon stops and writes no record. A close that finds a record (or its `.part` file) or a line already there for the decision refuses and names it; a person reconciles it with git. With `--repo`, the repository the issue was closed in, it refuses one that is not the checkout's. |
 | `jalon leak text\|dir\|commits` | Refuses a text, a folder or a range of commits that holds a secret or a name on the machine's private list. In a folder: every text file's content, every file name and link target. In commits: the objects a push of them would send, each read whole as git stores it, with no patch in between: each new file, every path of each commit, and each commit's or tag's own text. A file that is not text is named in the output as not read. |
 | `jalon push` | `git push` with that check forced on, on what the destination does not hold, ref names and tags included; an option that skips hooks is refused, and the repository's own pre-push hook still runs. |
-| `jalon status tests\|title\|review` | Posts `jalon/tests`, `jalon/title` or `jalon/review` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout; the title against the private list and the declared vocabulary; or the maintainer's word, quoted in a comment, after the name GitHub would sign the merge with has passed the private list. |
+| `jalon status tests\|title\|review` | Posts `jalon/tests`, `jalon/title` or `jalon/review` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout; the title against the private list and the declared vocabulary; or the maintainer's word, quoted in a comment. |
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone and brings it onto the base branch at the remote's commit, after refusing a branch that is not the merged head; changes nothing on GitHub. |
@@ -163,6 +163,61 @@ head carries none until they are posted on it, and where the branch rule
 accepts them from any app, as this repository's does, GitHub does not check
 who posted them.
 
+A change lands by a push of the pull request's head commit to the default
+branch, once the three statuses are on that commit:
+
+    jalon push origin <sha>:refs/heads/<default branch>
+
+GitHub refuses that push while a required status is missing on the pushed
+commit. It reads the pushed commit only: the commits under it need none. The
+commit on the default branch is then the one that was tested, written by git
+in the clone under the name and address its configuration sets; GitHub writes
+none.
+
+Measured on 2026-11-29 with git 2.54.0 and gh 2.106.0, on a private
+repository of a personal account, under a branch rule that requires the three
+statuses from any source, administrators included, and no pull request:
+
+- a commit that carried no status, pushed to the protected branch, was
+  refused: `3 of 3 required status checks are expected`;
+- after the push of an open pull request's head that carried the three,
+  GitHub showed the pull request as merged within five seconds: merged by the
+  account that pushed, with the head itself as its merge commit. `jalon
+  finish` then ran as after any merge. The same held for a branch of two
+  commits with the statuses on the last only;
+- where the repository deletes branches on merge, GitHub deleted the head
+  branch one or two seconds after;
+- on the default branch, the issue named after a closing keyword in the pull
+  request's body was closed by the pull request, one second after the merge;
+- one commit made by `git merge --squash`, with the head's tree, that was not
+  the head, was accepted as well, and GitHub connected it to nothing: the
+  pull request stayed open, its branch in place, and `jalon finish` refused.
+
+So a branch of several commits that is to land as one is squashed on the
+branch itself, which makes the one commit the pull request's head, and pushed
+with a forced push of that branch before the statuses are posted:
+
+    git reset --soft "$(git merge-base origin/<default branch> HEAD)"
+    git commit
+    jalon push --force-with-lease origin <branch>
+
+Measured with git 2.54.0, in a clone that has placed the hooks of "Checking
+commits": `git merge --squash` on the default branch and then `git commit` is
+refused by `pre-commit`, as any commit there is.
+
+Its limits:
+
+- a default branch that moved since the branch was cut: git refuses a push
+  that is not a fast-forward, and the branch takes the default branch in
+  before its last test run;
+- GitHub keeps the merge button on a pull request's page, since a repository
+  must allow one merge method. A merge made there is a commit GitHub writes,
+  not git in the clone;
+- it relies on two settings of the repository. The branch rule requires the
+  statuses and no pull request: one that required a pull request would refuse
+  the push. And the repository deletes branches on merge: where it does not,
+  the head branch stays until it is deleted by hand.
+
 ## Starting an issue's work
 
 `jalon start <n>` begins the work of issue `<n>` of the checkout's repository
@@ -255,6 +310,11 @@ It leaves alone the branch on GitHub, which a repository's "delete branch on
 merge" setting deletes; a worktree, even one whose branch has merged; and any
 deploy.
 
+After a landing by push (see "What the merge gate enforces"), GitHub reports
+the pull request as `MERGED`, with its head commit as the merge commit, and
+`jalon finish` runs as after any merge. The branch's commit is then on the
+base branch, where `git branch -d` would delete the branch as well.
+
 The deletion is forced because a squash merge never puts the branch's
 commits on the base branch: measured on 2026-11-28 with git 2.54.0, after a
 commit on a branch and a separate commit on `main` standing for its squash,
@@ -316,26 +376,15 @@ review`.``; the status's description is `On the maintainer's word, quoted in
 a comment on the pull request; posted by jalon status review`.
 
 On a repository that is not private, before either is posted, the words as
-given, the comment and the description pass the private list, and so does
-the name GitHub would sign a squash commit with: the command reads the account `gh` is signed in
-to (`gh api user`) and checks its profile name, or its login where the
-account has no profile name. Where the list refuses any of them it exits 1
-and posts nothing; where the branch rule requires `jalon/review`, GitHub then
-does not merge the pull request. On a private repository it posts both and
-reads no account.
+given, the comment and the description pass the private list. Where the list
+refuses any of them it exits 1 and posts nothing; where the branch rule
+requires `jalon/review`, GitHub then refuses the push that would land the
+change. On a private repository it posts both unchecked.
 
 Its limits:
 
 - nothing in the command checks who said the words, or that they were said:
   whoever runs it gives them;
-- the name is read when the command runs, and the commit is signed when
-  GitHub merges. Not measured: whether GitHub signs with the name as it
-  stands when a merge is armed or when it merges;
-- the address the squash commit is signed with is not read: the merge
-  command carries it (`gh pr merge --author-email`);
-- the account read is the one `gh` is signed in to here, which is taken to be
-  the one that merges;
-- a `jalon/review` posted any other way goes around the check;
 - a status once posted is not withdrawn by any command of jalon's.
 
 ## Reading a pull request
@@ -422,9 +471,12 @@ Its limits:
 
 ## Checking commits
 
-A squash merge records the pull request's title as the commit's subject, so
-the title is the check that binds; the two hooks below warn earlier, in one
-clone. The rules are the `[commits]` table of `jalon.toml`:
+A change lands by a push of its own commit, so each commit's subject reaches
+the default branch as written. Of the two hooks below, `commit-msg` judges it
+at the commit, in a clone that has placed it; nothing on GitHub judges it.
+`jalon/title` judges the pull request's title, which reaches the default
+branch nowhere.
+The rules are the `[commits]` table of `jalon.toml`:
 
     [commits]
     types = ["change", "fix"]      # replaces the default list wholly
