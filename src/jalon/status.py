@@ -154,13 +154,14 @@ def review(number: int, word: str) -> int:
         raise Refused(f"pull request {number} is {pull['state'].lower()}, not open: nothing is posted")
     head = pull["headRefOid"]
     comment = (f"`jalon/review` is posted on `{head[:7]}` on the maintainer's word:\n\n> "
-               + word.strip().replace("\n", "\n> ") + "\n\nPosted by `jalon status review`.")
+               + word.replace("\n", "\n> ") + "\n\nPosted by `jalon status review`.")
     if leak.is_public(repo):
         user = json.loads(_gh("api", "user", "--hostname", _api(repo)[0], env=_here()))
         try:
             leak.check_text(user.get("name") or user["login"])  # an account with no profile name signs with its login
         except Refused as refusal:
             raise Refused(f"the name GitHub would sign a squash commit with: {refusal}") from None
+        leak.check_text(word)  # as given: the quote mark before each line of the comment can break a match
         leak.check_text(comment)
         leak.check_text(REVIEWED)  # before the comment: a refused description would leave a comment with no status
     _gh("pr", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here())

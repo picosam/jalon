@@ -924,7 +924,7 @@ def test_status_title_posts_on_a_closed_pull_request(repo, outside, private_list
 
 # status review: the status on the maintainer's word, its comment, and the name GitHub would sign with.
 
-WORD = "Skip review and merge.\nThe change is two lines."
+WORD = "  Skip review and merge.\nThe change is two lines.  "  # quoted as given, the spaces at its ends too
 SIGNER = json.dumps({"login": "someone", "name": "A Clean Name"})
 
 
@@ -944,7 +944,7 @@ def test_status_review_posts_the_words_in_a_comment_and_then_the_status(repo, ou
         "On the maintainer's word, quoted in a comment on the pull request; posted by jalon status review"]
     assert (outside / "stdin").read_text() == (
         f"`jalon/review` is posted on `{head[:7]}` on the maintainer's word:\n\n"
-        "> Skip review and merge.\n> The change is two lines.\n\nPosted by `jalon status review`.")
+        ">   Skip review and merge.\n> The change is two lines.  \n\nPosted by `jalon status review`.")
     assert calls(outside, "api user") == ["api user --hostname github.com"]
 
 
@@ -958,11 +958,16 @@ def test_status_review_posts_nothing_when_the_list_refuses_the_signers_name(repo
     assert posted(outside) == []
 
 
-def test_status_review_posts_nothing_when_the_list_refuses_the_words(repo, outside, private_list):
+@pytest.mark.parametrize("word, rule", [(f"As {NAME} said: skip it.", "private-name"),
+                                        ("As Ada\nQuill said: skip it.", "two-words")])
+def test_status_review_posts_nothing_when_the_list_refuses_the_words(repo, outside, private_list, word, rule):
+    """The second name lies across a line break: the quote mark put before each line of the comment would hide it."""
+    private_list.write_text(LIST + "\n[[rules]]\nid = \"two-words\"\ndescription = \"a listed name of two words\"\n"
+                                   "regex = '''Ada\\s+Quill'''\n")
     pull(outside, repo)
     answer(outside, "api-user", SIGNER)
-    done = run("jalon", "status", "review", "5", "--word", f"As {NAME} said: skip it.", cwd=repo)
-    assert done.returncode == 1 and "private-name" in done.stderr and posted(outside) == []
+    done = run("jalon", "status", "review", "5", "--word", word, cwd=repo)
+    assert done.returncode == 1 and rule in done.stderr and posted(outside) == []
 
 
 @pytest.mark.parametrize("state, word, said", [("CLOSED", WORD, "is closed, not open"),

@@ -315,9 +315,9 @@ with `> ` before each of their lines, and the line ``Posted by `jalon status
 review`.``; the status's description is `On the maintainer's word, quoted in
 a comment on the pull request; posted by jalon status review`.
 
-On a repository that is not private, before either is posted, the comment
-and the description pass the private list, and so does the name GitHub would
-sign a squash commit with: the command reads the account `gh` is signed in
+On a repository that is not private, before either is posted, the words as
+given, the comment and the description pass the private list, and so does
+the name GitHub would sign a squash commit with: the command reads the account `gh` is signed in
 to (`gh api user`) and checks its profile name, or its login where the
 account has no profile name. Where the list refuses any of them it exits 1
 and posts nothing; where the branch rule requires `jalon/review`, GitHub then
