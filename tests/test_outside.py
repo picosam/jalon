@@ -9,6 +9,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import zipfile
 
@@ -1411,3 +1412,119 @@ def test_finish_refusing_uncommitted_changes_leaves_the_index_as_it_was(repo, ou
     done = run("jalon", "finish", "7", cwd=repo)
     assert done.returncode == 1 and "git status shows changes on branch 7-work" in done.stderr
     assert (repo / ".git" / "index").read_bytes() == index
+
+
+# review: one read of a pull request, run here with a stand-in codex; nothing is posted.
+
+WARNING = {"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "a configuration warning"}}
+FINISHED = [{"type": "thread.started", "thread_id": "t"}, WARNING, {"type": "turn.started"},
+            {"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "the report"}},
+            {"type": "turn.completed", "usage": {"input_tokens": 649983, "cached_input_tokens": 579712,
+                                                 "cache_write_input_tokens": 0, "output_tokens": 9459,
+                                                 "reasoning_output_tokens": 3586}}]
+FLAGGED = "This content was flagged for possible cybersecurity risk."
+CUT = [{"type": "thread.started", "thread_id": "t"}, WARNING, {"type": "turn.started"},
+       {"type": "error", "message": FLAGGED}, {"type": "turn.failed", "error": {"message": FLAGGED}}]
+READ = "title,body,comments,parent"
+
+
+def events(each):
+    return "".join(json.dumps(event) + "\n" for event in each)
+
+
+@pytest.fixture
+def opened(repo, outside, reviewer):
+    """Pull request 23 of the remote, from 23-work into main, closing issue 7, whose parent is issue 1, in the
+    shapes `gh pr view` and `gh issue view` printed on 2026-11-29. Returns the head commit, main and the address."""
+    main = run("git", "rev-parse", "main", cwd=repo).stdout.strip()
+    run("git", "switch", "-q", "-c", "23-work", cwd=repo)
+    tip = commit(repo, "work.txt", "a clean line\n", "the work")
+    assert run("git", "push", "-q", "origin", "23-work", cwd=repo).returncode == 0
+    address = run("git", "remote", "get-url", "origin", cwd=repo).stdout.strip()
+    answer(outside, "repo-url", address + "\n")
+    answer(outside, "pr-view", json.dumps({"title": "change: the work", "body": "Closes #7.\n\nWhat changed, and why.",
+                                           "headRefOid": tip, "closingIssuesReferences": [
+                                               {"number": 7, "url": f"{address}/issues/7"}]}))
+    answer(outside, "issue-view-7", json.dumps({
+        "title": "Do the work", "body": "## Done when\n\n- `true` exits 0.",
+        "comments": [{"author": {"login": "someone"}, "createdAt": "2026-11-29T10:00:00Z", "body": "Started."}],
+        "parent": {"number": 1, "url": f"{address}/issues/1"}}))
+    answer(outside, "issue-view-1", json.dumps({"title": "The whole", "body": "All of it.", "comments": [],
+                                                "parent": None}))
+    return tip, main, address
+
+
+def folder_of(tmp_path):
+    [folder] = (tmp_path / "tmp").iterdir()
+    return folder
+
+
+def test_review_runs_one_read_in_a_clone_at_the_head_and_prints_its_verdict(repo, outside, reviewer, opened,
+                                                                            tmp_path):
+    tip, main, address = opened
+    report = "## Done when\n\n- met.\n\nVERDICT: clean to advance\n"
+    (reviewer / "report").write_text(report)
+    (reviewer / "events").write_text(events(FINISHED))
+    done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo,
+               env={"GH_REPO": "someone/else"})
+    assert done.returncode == 0, done.stderr
+    folder = folder_of(tmp_path)
+    assert done.stdout == report
+    assert re.fullmatch(rf"jalon: VERDICT: clean to advance from a-model at high in \d+ s; tokens: 649983 input, "
+                        rf"579712 cached, 9459 output; kept in {re.escape(str(folder))}\n", done.stderr), done.stderr
+    assert (reviewer / "args").read_text().splitlines() == [
+        "exec", "-m", "a-model", "-c", "model_reasoning_effort=high", "-s", "workspace-write", "-C",
+        str(folder / "clone"), "--json", "-o", str(folder / "report.md"), "-"]
+    words = (folder / "words.md").read_text()
+    assert (reviewer / "stdin").read_text() == words
+    assert f"the change is `git diff {main} {tip}`" in words and "`git show origin/main:AGENTS.md`" in words
+    assert "issue 7" in words and "`ISSUE-7.md`, `ISSUE-1.md`, `PR-23.md`" in words
+    assert run("git", "rev-parse", "HEAD", cwd=folder / "clone").stdout.strip() == tip
+    assert sorted(path.name for path in (folder / "beside").iterdir()) == ["ISSUE-1.md", "ISSUE-7.md", "PR-23.md"]
+    assert (folder / "beside" / "ISSUE-7.md").read_text() == (
+        "# Do the work\n\n## Done when\n\n- `true` exits 0.\n\n## Comment by someone, 2026-11-29T10:00:00Z\n\n"
+        "Started.\n")
+    assert (folder / "beside" / "ISSUE-1.md").read_text() == "# The whole\n\nAll of it.\n"
+    assert (folder / "beside" / "PR-23.md").read_text() == "# change: the work\n\nCloses #7.\n\nWhat changed, and why.\n"
+    assert (folder / "events.jsonl").read_text() == events(FINISHED)
+    assert calls(outside, "") == [  # reads only, of this checkout's repository: GH_REPO is left out
+        "repo view --json url --jq .url",
+        f"pr view 23 --repo {address} --json title,body,headRefOid,closingIssuesReferences",
+        f"issue view 7 --repo {address} --json {READ}", f"issue view 1 --repo {address} --json {READ}"]
+
+
+@pytest.mark.parametrize("case", ["cut", "no verdict line", "a blank line after the verdict"])
+def test_review_without_a_verdict_exits_1_and_says_why(repo, outside, reviewer, opened, tmp_path, case):
+    if case == "cut":  # the shape of the two runs the reviewer's service cut: exit 1, an empty report
+        (reviewer / "events").write_text(events(CUT))
+        (reviewer / "exit").write_text("1")
+        said, printed = FLAGGED, ""
+    else:  # every real report ends on its verdict line itself
+        printed = "## Done when\n\n- met.\n" + ("\nVERDICT: clean to advance\n\n" if case.startswith("a blank") else "")
+        (reviewer / "report").write_text(printed)
+        (reviewer / "events").write_text(events(FINISHED))
+        said = "codex exited 0, and the report ends with no verdict line"
+    done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo)
+    assert done.returncode == 1 and done.stdout == printed
+    assert done.stderr == f"jalon: no verdict: {said}; kept in {folder_of(tmp_path)}\n"
+    assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))
+
+
+@pytest.mark.parametrize("case", ["closes none", "closes two", "no codex"])
+def test_review_refuses_before_any_folder_or_reviewer(repo, outside, reviewer, opened, tmp_path, case):
+    tip, _, address = opened
+    env = {}
+    if case == "no codex":
+        (tmp_path / "bin" / "codex").unlink()
+        env["PATH"] = str(tmp_path / "bin")  # no codex of the machine's either
+        said = "codex is not on PATH"
+    else:
+        closes = [] if case == "closes none" else [{"number": 7, "url": f"{address}/issues/7"},
+                                                  {"number": 8, "url": f"{address}/issues/8"}]
+        answer(outside, "pr-view", json.dumps({"title": "change: the work", "body": "", "headRefOid": tip,
+                                               "closingIssuesReferences": closes}))
+        said = f'pull request 23 closes {len(closes)} issues on GitHub: a read judges the "Done when" lines of one'
+    done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo, env=env)
+    assert done.returncode == 1 and done.stderr == f"jalon: refused: {said}\n"
+    assert not (reviewer / "args").exists() and list((tmp_path / "tmp").iterdir()) == []
+    assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))

@@ -65,6 +65,7 @@ for arg; do
   prev=$arg
 done
 key="$1-$2"
+[ -f "$GH_STANDIN/$1-$2-$3.out" ] && key="$1-$2-$3"  # an answer for one number, where one is set
 case "$*" in *"--json url"*) key=repo-url;; *"/contents/"*) key=api-contents;; *"/statuses/"*) key=api-statuses;; esac
 code=0
 [ -f "$GH_STANDIN/$key.exit" ] && code=$(cat "$GH_STANDIN/$key.exit")
@@ -128,6 +129,41 @@ def outside(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{bin}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(SRC), *filter(None, [os.environ.get("PYTHONPATH")])]))
     monkeypatch.setenv("GH_STANDIN", str(standin))
+    return standin
+
+
+CODEX = """#!/bin/sh
+# A stand-in for codex exec: it keeps its arguments and its input, writes the
+# report it is given to the file after -o (an empty one when it has none),
+# prints the events it is given and exits with the code it is given.
+printf '%s\\n' "$@" > "$CODEX_STANDIN/args"
+cat > "$CODEX_STANDIN/stdin"
+prev=
+for arg; do
+  [ "$prev" = -o ] && out=$arg
+  prev=$arg
+done
+if [ -f "$CODEX_STANDIN/report" ]; then cp "$CODEX_STANDIN/report" "$out"; else : > "$out"; fi
+cat "$CODEX_STANDIN/events"
+exit "$(cat "$CODEX_STANDIN/exit")"
+"""
+
+
+@pytest.fixture
+def reviewer(outside, tmp_path, monkeypatch):
+    """A stand-in `codex` on PATH beside the stand-in `gh`. Returns its folder: write `events`, `exit` and,
+    where the run leaves one, `report` there; read `args` and `stdin`, which exist once it ran. New folders go
+    under `tmp`, which starts empty."""
+    standin = tmp_path / "codex"
+    standin.mkdir()
+    (standin / "events").write_text("")
+    (standin / "exit").write_text("0")
+    codex = tmp_path / "bin" / "codex"
+    codex.write_text(CODEX)
+    codex.chmod(0o755)
+    monkeypatch.setenv("CODEX_STANDIN", str(standin))
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
     return standin
 
 
