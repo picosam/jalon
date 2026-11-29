@@ -16,7 +16,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon park close` | Records a decision GitHub shows closed as completed: its record in `decisions/` at the top of the checkout, with one line in `decisions/index.jsonl`. It refuses an open issue and changes nothing on GitHub. A decision it replaces loses its record through `git rm` on `decisions/<number>-*.md`, whose own lines say what was removed; a removal is left staged, and if git refuses, jalon stops and writes no record. A close that finds a record (or its `.part` file) or a line already there for the decision refuses and names it; a person reconciles it with git. With `--repo`, the repository the issue was closed in, it refuses one that is not the checkout's. |
 | `jalon leak text\|dir\|commits` | Refuses a text, a folder or a range of commits that holds a secret or a name on the machine's private list. In a folder: every text file's content, every file name and link target. In commits: the objects a push of them would send, each read whole as git stores it, with no patch in between: each new file, every path of each commit, and each commit's or tag's own text. A file that is not text is named in the output as not read. |
 | `jalon push` | `git push` with that check forced on, on what the destination does not hold, ref names and tags included; an option that skips hooks is refused, and the repository's own pre-push hook still runs. |
-| `jalon status tests\|title` | Posts `jalon/tests` or `jalon/title` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout, or the title against the private list and the declared vocabulary. |
+| `jalon status tests\|title\|review` | Posts `jalon/tests`, `jalon/title` or `jalon/review` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout; the title against the private list and the declared vocabulary; or the maintainer's word, quoted in a comment, after the name GitHub would sign the merge with has passed the private list. |
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone and brings it onto the base branch at the remote's commit, after refusing a branch that is not the merged head; changes nothing on GitHub. |
@@ -268,11 +268,10 @@ is named in full in the merge: measured with git 2.54.0, where a tag is named
 exists only on the remote, `git switch <base>` makes it, tracking
 `origin/<base>`.
 
-## Posting the tests and the title
+## Posting the three statuses
 
-`jalon status tests <n>` and `jalon status title <n>` post two of the three
-statuses on pull request `<n>`'s head commit; `jalon/review` is posted by
-hand.
+`jalon status tests <n>`, `jalon status title <n>` and `jalon status review
+<n>` post the three statuses on pull request `<n>`'s head commit.
 
 `jalon status tests` reads `jalon.toml` as the repository's default branch
 holds it on GitHub, so a pull request cannot change the commands that judge
@@ -303,6 +302,41 @@ A status belongs to a commit, not to a title. Measured on 2026-11-28 with
 was edited, and the commit's statuses and the pull request's checks still
 showed `jalon/title` as `success`. A title edited after the post is not
 checked until `jalon status title` runs again.
+
+`jalon status review <n> --word "<words>"` posts `jalon/review` as `success`
+on the maintainer's word, for a pull request no reviewer's clean verdict
+stands behind: one whose review was skipped, or whose read was answered and
+not read again. It reads the pull request (`gh pr view <n> --json
+state,headRefOid,title`) and refuses one that is not open, and words that are
+empty. It posts one comment on the pull request and then the status, in that
+order. The comment is the line `` `jalon/review` is posted on `<the head
+commit's first seven characters>` on the maintainer's word: ``, the words
+with `> ` before each of their lines, and the line ``Posted by `jalon status
+review`.``; the status's description is `On the maintainer's word, quoted in
+a comment on the pull request; posted by jalon status review`.
+
+On a repository that is not private, before either is posted, the comment
+and the description pass the private list, and so does the name GitHub would
+sign a squash commit with: the command reads the account `gh` is signed in
+to (`gh api user`) and checks its profile name, or its login where the
+account has no profile name. Where the list refuses any of them it exits 1
+and posts nothing; where the branch rule requires `jalon/review`, GitHub then
+does not merge the pull request. On a private repository it posts both and
+reads no account.
+
+Its limits:
+
+- nothing in the command checks who said the words, or that they were said:
+  whoever runs it gives them;
+- the name is read when the command runs, and the commit is signed when
+  GitHub merges. Not measured: whether GitHub signs with the name as it
+  stands when a merge is armed or when it merges;
+- the address the squash commit is signed with is not read: the merge
+  command carries it (`gh pr merge --author-email`);
+- the account read is the one `gh` is signed in to here, which is taken to be
+  the one that merges;
+- a `jalon/review` posted any other way goes around the check;
+- a status once posted is not withdrawn by any command of jalon's.
 
 ## Reading a pull request
 

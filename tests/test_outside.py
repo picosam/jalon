@@ -922,6 +922,67 @@ def test_status_title_posts_on_a_closed_pull_request(repo, outside, private_list
         "-f description=The title passes the private list; posted by jalon status title"]
 
 
+# status review: the status on the maintainer's word, its comment, and the name GitHub would sign with.
+
+WORD = "Skip review and merge.\nThe change is two lines."
+SIGNER = json.dumps({"login": "someone", "name": "A Clean Name"})
+
+
+def posted(outside):
+    """The comments and statuses the stand-in was asked to post, in order."""
+    return [line for line in (outside / "calls").read_text().splitlines() if line.startswith(("pr comment", STATUSES))]
+
+
+def test_status_review_posts_the_words_in_a_comment_and_then_the_status(repo, outside, private_list):
+    head = pull(outside, repo)
+    answer(outside, "api-user", SIGNER)
+    done = run("jalon", "status", "review", "5", "--word", WORD, cwd=repo)
+    assert done.returncode == 0, done.stderr
+    assert posted(outside) == [
+        "pr comment 5 --repo https://github.com/owner/name --body-file -",
+        f"{STATUSES}{head} --hostname github.com -f state=success -f context=jalon/review -f description="
+        "On the maintainer's word, quoted in a comment on the pull request; posted by jalon status review"]
+    assert (outside / "stdin").read_text() == (
+        f"`jalon/review` is posted on `{head[:7]}` on the maintainer's word:\n\n"
+        "> Skip review and merge.\n> The change is two lines.\n\nPosted by `jalon status review`.")
+    assert calls(outside, "api user") == ["api user --hostname github.com"]
+
+
+@pytest.mark.parametrize("user", [{"login": "someone", "name": f"{NAME} Someone"}, {"login": NAME, "name": ""},
+                                  {"login": NAME, "name": None}])
+def test_status_review_posts_nothing_when_the_list_refuses_the_signers_name(repo, outside, private_list, user):
+    pull(outside, repo)
+    answer(outside, "api-user", json.dumps(user))
+    done = run("jalon", "status", "review", "5", "--word", WORD, cwd=repo)
+    assert done.returncode == 1 and "the name GitHub would sign" in done.stderr and "private-name" in done.stderr
+    assert posted(outside) == []
+
+
+def test_status_review_posts_nothing_when_the_list_refuses_the_words(repo, outside, private_list):
+    pull(outside, repo)
+    answer(outside, "api-user", SIGNER)
+    done = run("jalon", "status", "review", "5", "--word", f"As {NAME} said: skip it.", cwd=repo)
+    assert done.returncode == 1 and "private-name" in done.stderr and posted(outside) == []
+
+
+@pytest.mark.parametrize("state, word, said", [("CLOSED", WORD, "is closed, not open"),
+                                               ("MERGED", WORD, "is merged, not open"), ("OPEN", " \n", "--word is empty")])
+def test_status_review_refuses_a_pull_request_that_is_not_open_and_empty_words(repo, outside, private_list, state, word,
+                                                                               said):
+    pull(outside, repo, state=state)
+    answer(outside, "api-user", SIGNER)
+    done = run("jalon", "status", "review", "5", "--word", word, cwd=repo)
+    assert done.returncode == 1 and said in done.stderr and posted(outside) == []
+
+
+def test_status_review_on_a_private_repository_posts_both_and_does_not_read_the_account(repo, outside):
+    pull(outside, repo)
+    answer(outside, "repo-view", "PRIVATE\n")
+    done = run("jalon", "status", "review", "5", "--word", WORD, cwd=repo)  # no list on this machine: none is read
+    assert done.returncode == 0, done.stderr
+    assert len(posted(outside)) == 2 and calls(outside, "api user") == []
+
+
 # commit: the two hooks, run by git itself, and the title against the default branch's vocabulary.
 
 def hooks(repo):

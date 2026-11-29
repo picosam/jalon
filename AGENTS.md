@@ -25,7 +25,7 @@ and this clone's hooks check it.
 
 1. jalon's part of a scan ends where the README's section "Where jalon's part ends" says; what lies past it is not held against a change.
 2. Only a missed "Done when" line or a broken rule of this file blocks a change; anything else is a note, and a clean verdict may carry notes.
-3. A test is shown failing without its fix for the answer to a review finding, once, and for nothing else.
+3. A test is shown failing without its fix for the answer to a review finding or to a defect a live run showed, once, and for nothing else.
 4. New code is asked first: the issue says what new code the work needs and why nothing existing serves, or that it needs none.
 5. Python 3.15 and the standard library only: no runtime dependency.
 6. Every change goes through an issue and a pull request, small ones included.
@@ -42,7 +42,10 @@ and this clone's hooks check it.
 
 ## How a change is merged here
 
-`jalon status tests <n>` and `jalon status title <n>` post `jalon/tests` and
-`jalon/title`; `jalon/review` is posted by hand until the command that posts
-it exists.
-The maintainer runs the merge, once the name GitHub would sign the squash commit with has passed `jalon leak text`.
+`jalon status tests <n>` and `jalon status title <n>` post `jalon/tests` and `jalon/title`.
+
+Once a pull request is open, the maintainer is asked what it passes: no read, one read, or left open. Whoever built it says which it advises, and why.
+
+`jalon status review <n> --word "<words>"` posts `jalon/review`. It is run only on the maintainer's word, given for that pull request at that head, and it quotes the words on the pull request.
+
+The maintainer arms the merge by hand when the pull request opens, once the name GitHub would sign the squash commit with has passed `jalon leak text`; GitHub merges when the three statuses are on the head.
