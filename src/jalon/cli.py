@@ -56,12 +56,15 @@ def _parser() -> argparse.ArgumentParser:
     finished = commands.add_parser("finish", help="delete a merged pull request's branch here, onto its base branch")
     finished.add_argument("number", type=int, help="the pull request")
 
-    posted = commands.add_parser("status", help="post jalon/tests or jalon/title on a pull request's head commit")
+    posted = commands.add_parser("status", help="post jalon/tests, jalon/title or jalon/review on a pull request's head")
     posts = posted.add_subparsers(dest="verb", required=True)
     posts.add_parser("tests", help="run the tests the default branch declares, here, and post jalon/tests"
                      ).add_argument("number", type=int, help="the pull request")
     posts.add_parser("title", help="check the title against the private list and post jalon/title"
                      ).add_argument("number", type=int, help="the pull request")
+    word = posts.add_parser("review", help="post jalon/review on the maintainer's word, quoted in a comment")
+    word.add_argument("number", type=int, help="the pull request")
+    word.add_argument("--word", required=True, help="the maintainer's words, as given")
 
     reviewed = commands.add_parser("review", help="run one reviewer's read of a pull request here; nothing is posted")
     reviewed.add_argument("number", type=int, help="the pull request")
@@ -110,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
                 return status.tests(args.number)
             case "status", "title":
                 return status.title(args.number)
+            case "status", "review":
+                return status.review(args.number, args.word)
             case "review", _:
                 return review.review(args.number, args.model, args.effort)
     except leak.Refused as refusal:
