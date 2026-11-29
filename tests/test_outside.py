@@ -1462,14 +1462,14 @@ def folder_of(tmp_path):
 def test_review_runs_one_read_in_a_clone_at_the_head_and_prints_its_verdict(repo, outside, reviewer, opened,
                                                                             tmp_path):
     tip, main, address = opened
-    report = "## Done when\n\n- met.\n\nVERDICT: clean to advance\n"
-    (reviewer / "report").write_text(report)
+    report = "## Done when\r\n\n- met.\n\nVERDICT: clean to advance\n"
+    (reviewer / "report").write_bytes(report.encode())  # one line break as CRLF: the record keeps it
     (reviewer / "events").write_text(events(FINISHED))
     done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo,
                env={"GH_REPO": "someone/else"})
     assert done.returncode == 0, done.stderr
     folder = folder_of(tmp_path)
-    assert done.stdout == report
+    assert done.stdout == report.replace("\r\n", "\n")  # this test reads the output as text
     assert re.fullmatch(rf"jalon: VERDICT: clean to advance from a-model at high in \d+ s; tokens: 649983 input, "
                         rf"579712 cached, 9459 output; kept in {re.escape(str(folder))}\n", done.stderr), done.stderr
     assert (reviewer / "args").read_text().splitlines() == [
@@ -1488,7 +1488,7 @@ def test_review_runs_one_read_in_a_clone_at_the_head_and_prints_its_verdict(repo
     assert (folder / "beside" / "PR-23.md").read_text() == "# change: the work\n\nCloses #7.\n\nWhat changed, and why.\n"
     assert (folder / "events.jsonl").read_text() == events(FINISHED)
     # The round's record, whole: the wall time, a whole number, is the one part a run does not fix.
-    assert re.sub(r'"wall_seconds": \d+,', '"wall_seconds": N,', (folder / "record.md").read_text()) == (
+    assert re.sub(r'"wall_seconds": \d+,', '"wall_seconds": N,', (folder / "record.md").read_bytes().decode()) == (
         f"One read of this pull request at `{tip}`, by `a-model` at `high`, run by `jalon review`. The reviewer's "
         f"report, as written:\n\n{report}\n\n```json\n"
         f'{{"jalon": "review", "pull_request": 23, "head": "{tip}", "reviewer": "codex", "model": "a-model", '
