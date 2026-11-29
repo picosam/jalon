@@ -28,7 +28,9 @@ only reads.
    Say what you did not check.
 7. **When an answer widens the work, split it.** This issue keeps one piece;
    the rest goes to section 4 with where it went.
-8. **File only on the user's word,** after showing the whole issue.
+8. **File only on the user's word,** after telling them in plain words what
+   the issue will and will not do, its labels, assignee and review depth, and
+   the questions it leaves open; show its whole text only if they ask for it.
 
 ## The issue: nine sections, each filled or "none"
 
@@ -114,8 +116,9 @@ label:
 
 ## Filing
 
-Show the whole issue, title, labels and assignee included, and wait for the
-user's word. Then:
+Tell the user, in plain words, what the issue will and will not do, its
+labels, assignee and review depth, and the questions it leaves open; show its
+whole text only if they ask for it. Wait for their word, which files it. Then:
 
     jalon park file --repo "$repo" --title "<title>" --body-file <file> [--decision] [--parked] --depth <none|quick|full> [--assignee <login>] [--blocked-by <n>] [--parent <n>]
 

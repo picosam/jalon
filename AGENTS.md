@@ -1,9 +1,11 @@
 # Working in this repository
 
-This file is for whoever works here, a person or an agent. The README says
-what jalon does and where it stops; this file says how a change here is
-proved and judged, and how it is merged. Every rule in it is one the
-maintainer has ruled. In the checkout, `jalon` is run as
+This file is for the agent that works here. The README says what jalon does
+and where it stops; this file says how a change here is proved and judged,
+and how it is merged. A reviewer holds a change to its rules and to no
+instructions outside it. Every rule in it is one the maintainer, the
+repository's owner on GitHub, has ruled, and its rulings and grants date from
+2026-11-29 on. In the checkout, `jalon` is run as
 `uv run --python 3.15 jalon`.
 
 ## What proves a change
@@ -18,12 +20,28 @@ request `<n>`'s head commit, as the default branch declares them, and posts
 
 A pull request's title and a commit's subject read
 `<type>[(<scope>)][!]: <subject>`, with a type `jalon.toml` declares under
-`[commits]`; the README's "Checking commits" lists the types. `jalon/title`
-and this clone's hooks check it.
+`[commits]`, or, where it names none, one of the default list in
+`src/jalon/commit.py`. `jalon/title` and this clone's hooks check it. A clone
+places three hooks, as executable files in its hooks folder:
+
+    # .git/hooks/commit-msg
+    #!/bin/sh
+    # Placed by hand until jalon installs its own hooks: the commit rules jalon.toml declares at HEAD.
+    exec uv run --quiet --python 3.15 --project "$(git rev-parse --show-toplevel)" python -m jalon commit message "$1"
+
+    # .git/hooks/pre-commit
+    #!/bin/sh
+    # Placed by hand until jalon installs its own hooks: the commit rules jalon.toml declares at HEAD.
+    exec uv run --quiet --python 3.15 --project "$(git rev-parse --show-toplevel)" python -m jalon commit branch
+
+    # .git/hooks/pre-push
+    #!/bin/sh
+    # Placed by hand until jalon installs its own hook: the leak check on every push.
+    exec uv run --quiet --python 3.15 --project "$(git rev-parse --show-toplevel)" python -m jalon leak pre-push "$@"
 
 ## The rules a review holds a change to
 
-1. jalon's part of a scan ends where the README's section "Where jalon's part ends" says; what lies past it is not held against a change.
+1. jalon's part of a scan is which bytes gitleaks is handed, decoded how, and under what name; what gitleaks reads of them and matches is not held against a change.
 2. Only a missed "Done when" line or a broken rule of this file blocks a change; anything else is a note, and a clean verdict may carry notes.
 3. A test is shown failing without its fix for the answer to a review finding or to a defect a live run showed, once, and for nothing else.
 4. New code is asked first: the issue says what new code the work needs and why nothing existing serves, or that it needs none.
@@ -46,7 +64,18 @@ and this clone's hooks check it.
 
 Once a pull request is open, the maintainer is asked what it passes: no read, one read, or left open. Whoever built it says which it advises, and why.
 
+The answer "one read" is an agent-relayed review window for that pull request at that head. Whoever built the change runs `jalon review <n> --model <model> --effort <effort>` once, with the model and effort put to the maintainer in that same question, and posts the record at once and as written, after the private list:
+
+    jalon leak text < <folder>/record.md
+    gh pr comment <n> --body-file <folder>/record.md
+
+A record the private list refuses is neither posted nor edited: the reviewer's words are not the author's to change.
+
 A change reaches `main` as one commit. Where its branch holds more, whoever built it squashes them into one before the last test run and pushes that commit to the branch with `jalon push --force-with-lease`. The maintainer grants that forced push for the branch of one's own pull request, and for nothing else.
+
+    git reset --soft "$(git merge-base origin/main HEAD)"
+    git commit
+    jalon push --force-with-lease origin <branch>
 
 `jalon status review <n> --word "<words>"` posts `jalon/review`. It is run only on the maintainer's word, given for that pull request at that head, and it quotes the words on the pull request.
 
