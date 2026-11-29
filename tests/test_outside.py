@@ -1493,14 +1493,14 @@ def test_review_runs_one_read_in_a_clone_at_the_head_and_prints_its_verdict(repo
         f"issue view 7 --repo {address} --json {READ}", f"issue view 1 --repo {address} --json {READ}"]
 
 
-@pytest.mark.parametrize("case", ["cut", "no verdict line"])
+@pytest.mark.parametrize("case", ["cut", "no verdict line", "a blank line after the verdict"])
 def test_review_without_a_verdict_exits_1_and_says_why(repo, outside, reviewer, opened, tmp_path, case):
     if case == "cut":  # the shape of the two runs the reviewer's service cut: exit 1, an empty report
         (reviewer / "events").write_text(events(CUT))
         (reviewer / "exit").write_text("1")
         said, printed = FLAGGED, ""
-    else:
-        printed = "## Done when\n\n- met.\n"
+    else:  # every real report ends on its verdict line itself
+        printed = "## Done when\n\n- met.\n" + ("\nVERDICT: clean to advance\n\n" if case.startswith("a blank") else "")
         (reviewer / "report").write_text(printed)
         (reviewer / "events").write_text(events(FINISHED))
         said = "codex exited 0, and the report ends with no verdict line"
@@ -1527,3 +1527,4 @@ def test_review_refuses_before_any_folder_or_reviewer(repo, outside, reviewer, o
     done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo, env=env)
     assert done.returncode == 1 and done.stderr == f"jalon: refused: {said}\n"
     assert not (reviewer / "args").exists() and list((tmp_path / "tmp").iterdir()) == []
+    assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))

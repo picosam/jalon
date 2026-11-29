@@ -109,7 +109,7 @@ def review(number: int, model: str, effort: str) -> int:
         except ValueError:  # a line that is not an event is no part of the outcome
             pass
     text = report.read_text(encoding="utf-8") if report.exists() else ""
-    last = (text.rstrip().splitlines() or [""])[-1]
+    last = (text.splitlines() or [""])[-1]
     usage = next((event["usage"] for event in events if event.get("type") == "turn.completed"), None)
     print(text, end="")
     if run.returncode == 0 and usage and last in VERDICTS:
