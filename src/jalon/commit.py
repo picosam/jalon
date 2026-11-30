@@ -21,7 +21,18 @@ from pathlib import Path
 from .leak import Refused
 
 DECLARATION = "jalon.toml"
-TYPES = ("change", "fix", "refactor", "guard", "test", "document", "design", "record", "deliver", "maintain", "revert")
+TYPES = {  # the default types and their meanings, in order: the first that fits a commit is its type
+    "revert": 'undoes an earlier commit whole; git\'s own `Revert "…"` and `Reapply "…"` pass.',
+    "record": "touches only files in a data folder `jalon.toml` declares.",
+    "test": "touches only tests.",
+    "design": "only words that record a decision or a plan.",
+    "deliver": "only a finished piece for someone outside the work.",
+    "document": "only words that describe or instruct the work, and nothing it does.",
+    "guard": "the repository's own checks on its work: its hooks, its gates, its required statuses.",
+    "maintain": "upkeep meant to change nothing the work does: dependencies, tooling, restructured code.",
+    "fix": "makes the work do what it already says it does.",
+    "change": "anything else: adds to or changes what the work does.",
+}
 KEYS = {"types", "scopes", "retired", "data"}
 TYPE = re.compile(r"[a-z]+")
 SCOPE = re.compile(r"[a-z]+(?:-[a-z]+)*")
@@ -58,7 +69,7 @@ def rules(table: object) -> dict:
     data = table.get("data", [])
     if not (isinstance(data, list) and all(isinstance(folder, str) and _inside(folder) for folder in data)):
         raise Refused("[commits] data must be a list of relative paths inside the repository")
-    return {"types": set(types), "scopes": set(scopes), "retired": retired,
+    return {"types": list(types), "scopes": set(scopes), "retired": retired,
             "data": [folder.removesuffix("/").encode() for folder in data]}
 
 
@@ -156,7 +167,9 @@ def message(path: Path) -> None:
     except OSError as error:
         raise Refused(f"cannot read the commit message: {error}") from None
     if why := judge(subject, vocabulary):
-        raise Refused(f"the commit subject {subject!r}: {why}")
+        listed = "".join(f"\n  {name}" + (f": {TYPES[name]}" if name in TYPES else "") for name in vocabulary["types"])
+        raise Refused(f"the commit subject {subject!r}: {why}\n"
+                      f"the declared types, in order; the first that fits is the commit's type:{listed}")
 
 
 def branch() -> None:

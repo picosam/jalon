@@ -41,10 +41,13 @@ def test_a_declared_scope_passes_and_a_retired_name_gives_its_redirect():
     assert commit.judge("fix(tools): x", rules) == "the scope 'tools' is retired; use leak"
 
 
-def test_the_eleven_types_are_the_default_and_a_list_replaces_them_wholly():
-    assert DEFAULT["types"] == {"change", "fix", "refactor", "guard", "test", "document", "design", "record",
-                                "deliver", "maintain", "revert"}
+def test_the_ten_types_in_their_order_are_the_default_and_a_list_replaces_them_wholly():
+    assert list(commit.TYPES) == ["revert", "record", "test", "design", "deliver", "document", "guard", "maintain",
+                                  "fix", "change"]
+    assert DEFAULT["types"] == list(commit.TYPES)
     assert "not declared" in commit.judge("feat: x", DEFAULT)
+    assert "not declared" in commit.judge("refactor: x", DEFAULT)
+    assert commit.rules({"types": ["release", "fix"]})["types"] == ["release", "fix"]
     rules = commit.rules({"types": ["feat"]})
     assert commit.judge("feat: x", rules) is None
     assert "not declared" in commit.judge("change: x", rules)
