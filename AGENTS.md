@@ -13,8 +13,10 @@ repository's owner on GitHub, has ruled, and its rulings and grants date from
 The commands under `[tests]` in `jalon.toml`: the suite in the checkout, the
 same suite in a clone made from a local path, and an export of the tracked
 files through the leak check. `jalon status tests <n>` runs them at pull
-request `<n>`'s head commit, as the default branch declares them, and posts
-`jalon/tests`; the pull request states what each printed.
+request `<n>`'s head commit, as the default branch declares them, posts
+`jalon/tests`, and states in one comment on the pull request the last line
+each printed and its exit code, with the lines of each file the change
+touches before and after.
 
 ## How a change is named
 

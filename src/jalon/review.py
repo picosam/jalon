@@ -74,7 +74,7 @@ def review(number: int, model: str, effort: str) -> int:
         raise Refused("codex is not on PATH")
     repo = _repository()
     pull = json.loads(_gh("pr", "view", str(number), "--repo", repo, "--json",
-                          "title,body,headRefOid,closingIssuesReferences", env=_here()))
+                          "title,body,headRefOid,closingIssuesReferences,comments", env=_here()))
     closes = pull["closingIssuesReferences"]
     if len(closes) != 1:
         raise Refused(f"pull request {number} closes {len(closes)} issues on GitHub: a read judges the "

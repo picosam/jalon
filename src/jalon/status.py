@@ -16,7 +16,9 @@ import json
 import os
 import subprocess
 import sys
+import time
 import tomllib
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import commit, leak
@@ -32,8 +34,8 @@ def _api(repo: str) -> tuple[str, str]:
     return address.hostname or "github.com", "repos/" + address.path.strip("/").removesuffix(".git")
 
 
-def _pull(repo: str, number: int) -> dict:
-    return json.loads(_gh("pr", "view", str(number), "--repo", repo, "--json", "state,headRefOid,title", env=_here()))
+def _pull(repo: str, number: int, fields: str = "state,headRefOid,title") -> dict:
+    return json.loads(_gh("pr", "view", str(number), "--repo", repo, "--json", fields, env=_here()))
 
 
 def _git(*args: str) -> str:
@@ -81,10 +83,45 @@ def _post(repo: str, sha: str, context: str, state: str, description: str) -> No
     print(f"{context}: {state} on {sha[:7]}: {description}")
 
 
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _run(command: str, top: str) -> tuple[int, str]:
+    """One command, with `sh -c` at the top of the checkout: what it prints on either stream goes on to standard
+    output as it comes, a line not yet ended included, and its last line that is not blank is kept as printed."""
+    kept = b""
+    sys.stdout.flush()
+    with subprocess.Popen(["sh", "-c", command], cwd=top, env={**os.environ, "PWD": top}, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as process:
+        while chunk := process.stdout.read1():
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            kept = (kept + chunk)[-65536:]
+    lines = [line for line in kept.decode(errors="replace").splitlines() if line.strip()]
+    return process.returncode, lines[-1] if lines else ""
+
+
+def _table(base: str, head: str, top: str) -> str:
+    """The lines of each file the change touches, at `base` and at `head`, the clean checkout's commit."""
+    rows, before, after = [], 0, 0
+    for entry in filter(None, leak._git(".", "diff", "--numstat", "-z", "--no-renames", base, head).split("\0")):
+        added, deleted, path = entry.split("\t", 2)
+        if added == "-":  # a file git counts no lines in, as it is not text
+            continue
+        now = len((Path(top) / path).read_bytes().splitlines()) if (Path(top) / path).is_file() else 0
+        was = now - int(added) + int(deleted)
+        rows.append(f"| `{path}` | {was:,} | {now:,} |")
+        before, after = before + was, after + now
+    rows.append(f"| All {len(rows)} | {before:,} | {after:,} |")
+    return "| File | Before | After |\n|---|---:|---:|\n" + "\n".join(rows) + "\n"
+
+
 def tests(number: int) -> int:
-    """Run the declared tests here, at pull request `number`'s head, and post `jalon/tests`."""
+    """Run the declared tests here, at pull request `number`'s head, post `jalon/tests`, then state on the pull
+    request in one comment what each command printed, with the lines of each file the change touches."""
     repo = _repository()
-    pull = _pull(repo, number)
+    pull = _pull(repo, number, "state,headRefOid,baseRefName")
     if pull["state"] != "OPEN":
         raise Refused(f"pull request {number} is {pull['state'].lower()}, not open: nothing is posted")
     head = pull["headRefOid"]
@@ -96,18 +133,37 @@ def tests(number: int) -> int:
         raise Refused(f"the default branch holds no {DECLARATION}")
     commands = declared_tests(text)
     top = leak._git(".", "rev-parse", "--show-toplevel").removesuffix("\n")  # a name may end in a space
+    base = _git("merge-base", head, f"refs/remotes/origin/{pull['baseRefName']}")
+    table = _table(base, head, top)
+    began, ran = _now(), []
     for place, command in enumerate(commands, 1):
         print(f"jalon: {place} of {len(commands)}: {command}", file=sys.stderr, flush=True)
-        code = subprocess.run(["sh", "-c", command], cwd=top, env={**os.environ, "PWD": top}).returncode
-        if code != 0:
-            _post(repo, head, "jalon/tests", "failure",
-                  f"Command {place} of {len(commands)} exited {code} at {head[:7]}; run here by jalon status tests")
-            return 1
-    if (now := _git("rev-parse", "HEAD")) != head:
+        ran.append((command, *_run(command, top)))
+        if ran[-1][1] != 0:
+            break
+    ended, code = _now(), ran[-1][1]
+    if code != 0:
+        _post(repo, head, "jalon/tests", "failure",
+              f"Command {len(ran)} of {len(commands)} exited {code} at {head[:7]}; run here by jalon status tests")
+    elif (now := _git("rev-parse", "HEAD")) != head:
         raise Refused(f"the checkout moved from {head[:7]} to {now[:7]} while the commands ran: nothing is posted")
-    _post(repo, head, "jalon/tests", "success",
-          f"{len(commands)} commands passed at {head[:7]}; run here by jalon status tests")
-    return 0
+    else:
+        _post(repo, head, "jalon/tests", "success",
+              f"{len(commands)} commands passed at {head[:7]}; run here by jalon status tests")
+    shown = "\n".join(f"$ {each}\n" + (f"{last}\n" if last else "") + f"exit {exit}" for each, exit, last in ran)
+    comment = (f"`jalon/tests` is posted as `{'failure' if code else 'success'}` on `{head[:7]}`: the commands the "
+               f"default branch declares, run here by `jalon status tests` from {began} to {ended}. Each command, the "
+               f"last line it printed and its exit code:\n\n````\n{shown}\n````\n"
+               + (f"\nThe {len(commands) - len(ran)} after it did not run.\n" if len(ran) < len(commands) else "")
+               + f"\nThe lines of each file the change touches, at `{base[:7]}` and at `{head[:7]}`:\n\n{table}")
+    if leak.is_public(repo):
+        try:
+            leak.check_text(comment)
+        except Refused as refusal:
+            print(f"jalon: the comment of what each command printed is not posted: {refusal}", file=sys.stderr)
+            return 1
+    print(_gh("pr", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here()).strip())
+    return 1 if code else 0
 
 
 def title(number: int) -> int:

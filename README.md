@@ -16,7 +16,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon park close` | Records a decision GitHub shows closed as completed: its record in `decisions/` at the top of the checkout, with one line in `decisions/index.jsonl`. It refuses an open issue and changes nothing on GitHub. A decision it replaces loses its record through `git rm` on `decisions/<number>-*.md`, whose own lines say what was removed; a removal is left staged, and if git refuses, jalon stops and writes no record. A close that finds a record (or its `.part` file) or a line already there for the decision refuses and names it; a person reconciles it with git. With `--repo`, the repository the issue was closed in, it refuses one that is not the checkout's. |
 | `jalon leak text\|dir\|commits` | Refuses a text, a folder or a range of commits that holds a secret or a name on the machine's private list. In a folder: every text file's content, every file name and link target. In commits: the objects a push of them would send, each read whole as git stores it, with no patch in between: each new file, every path of each commit, and each commit's or tag's own text. A file that is not text is named in the output as not read. |
 | `jalon push` | `git push` with that check forced on, on what the destination does not hold, ref names and tags included; an option that skips hooks is refused, and the repository's own pre-push hook still runs. |
-| `jalon status tests\|title\|review` | Posts `jalon/tests`, `jalon/title` or `jalon/review` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout; the title against the private list and the declared vocabulary; or the maintainer's word, quoted in a comment. |
+| `jalon status tests\|title\|review` | Posts `jalon/tests`, `jalon/title` or `jalon/review` on a pull request's head commit: the tests the default branch declares in `jalon.toml`, run in this checkout, then one comment of the last line each printed; the title against the private list and the declared vocabulary; or the maintainer's word, quoted in a comment. |
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
 | `jalon open` | Opens one ready pull request from the branch `HEAD` is on, against the default branch, with a body that opens with the line closing its issue; on a repository that is not private the title and the body pass the private list first. It refuses a branch `origin` does not hold at `HEAD`'s commit, pushes nothing and posts no status. |
@@ -426,15 +426,36 @@ exists only on the remote, `git switch <base>` makes it, tracking
 `jalon status tests` reads `jalon.toml` as the repository's default branch
 holds it on GitHub, so a pull request cannot change the commands that judge
 it: the pull request that changes `jalon.toml` is judged by the commands the
-default branch held before it. It runs each command of the `commands` list
-under `[tests]`, in order, with `sh -c` at the top of the checkout, and posts
-`success` when every one exits 0, or `failure` at the first that does not,
-with that command's place in the list and its exit code. It refuses, and
-posts nothing, unless the pull request is open, the checkout is at its head
-commit, `git status --porcelain` prints nothing, and `[tests]` holds
-`place = "here"` and a list of commands and nothing else. It posts nothing
-either when the checkout's `HEAD` is no longer that commit once the commands
-have run. The commands run with the rights of whoever runs it.
+default branch held before it. It reads the pull request (`gh pr view <n>
+--json state,headRefOid,baseRefName`), runs each command of the `commands`
+list under `[tests]`, in order, with `sh -c` at the top of the checkout, and
+posts `success` when every one exits 0, or `failure` at the first that does
+not, with that command's place in the list and its exit code. What a command
+prints, on either stream, goes on to standard output as it comes. It
+refuses, and runs and posts nothing, unless the pull request is open, the
+checkout is at its head commit, `git status --porcelain` prints nothing,
+`[tests]` holds `place = "here"` and a list of commands and nothing else, and
+the clone holds `origin`'s copy of the base branch,
+`refs/remotes/origin/<base>`. It posts nothing either when the checkout's
+`HEAD` is no longer that commit once the commands have run. The commands run
+with the rights of whoever runs it.
+
+Once the status is posted, it states the run on the pull request in one
+comment (`gh pr comment <n> --body-file -`) and prints the comment's address.
+The comment names the state posted, the head commit, and when the run began
+and ended, in UTC. Then, in a block fenced with four backticks, each command
+that ran, in order: `$ ` and the command as declared, the last line it
+printed that is not blank, where it printed one, and `exit <code>`; after a
+command that failed, how many did not run. Then a table of the lines of each
+file the change touches, at the merge base of the head and `origin`'s copy of
+the base branch, and at the head, with their totals: the files `git diff
+--numstat` counts lines in, a last line with no line break counted as git
+counts it. On a repository that is not private the comment passes the
+private list first; where the list refuses it, the status stays posted, the
+comment is not, and the command says why and exits 1. The rest of what a
+command printed is not in the comment: it stays where it was printed, and may
+name the machine's folders. The number of tests is not counted: a test runner
+prints it, pytest in its last line.
 
 `jalon status title` passes the pull request's title through the private list
 and, where the default branch's `jalon.toml` declares `[commits]`, checks it
@@ -486,9 +507,10 @@ on the pull request. It posts no status. Whoever runs it names the reviewer's
 model and effort.
 
 It reads, through `gh`, the pull request (`gh pr view <n> --json
-title,body,headRefOid,closingIssuesReferences`), the one issue GitHub records it
-as closing, and that issue's parent where it has one (`gh issue view <number>
---json title,body,comments,parent`), as GitHub holds them at that moment. It
+title,body,headRefOid,closingIssuesReferences,comments`), the one issue
+GitHub records it as closing, and that issue's parent where it has one (`gh
+issue view <number> --json title,body,comments,parent`), as GitHub holds them
+at that moment. It
 refuses, making no folder and running no reviewer, a pull request recorded as
 closing no issue or more than one, and a machine where `codex` is not on
 `PATH`.
@@ -497,7 +519,7 @@ It then makes one new folder under the system's temporary folder, clones the
 repository from its address into `clone` there, and checks out the pull
 request's head commit, detached. Beside it, in `beside`, it writes each issue
 as `ISSUE-<number>.md` and the pull request as `PR-<n>.md`: the title, the
-body and, for an issue, every comment with its author and time. The words
+body and every comment with its author and time. The words
 the reviewer is handed are one template, in `src/jalon/review.py`, filled
 with the repository's name, the head commit, the base commit (`git
 merge-base` of the default branch and the head, in the clone), the issue's

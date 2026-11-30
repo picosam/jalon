@@ -10,7 +10,10 @@ import io
 import json
 import os
 import re
+import select
 import shutil
+import subprocess
+import time
 import zipfile
 
 import pytest
@@ -801,6 +804,8 @@ def pull(outside, repo, title="A clean title", state="OPEN", head=None, declared
     head = head or run("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
     answer(outside, "repo-url", "https://github.com/owner/name\n")
     answer(outside, "pr-view", json.dumps({"state": state, "headRefOid": head, "title": title}))
+    answer(outside, "pr-view--json-state,headRefOid,baseRefName",
+           json.dumps({"baseRefName": "main", "headRefOid": head, "state": state}, separators=(",", ":")))
     answer(outside, "api-contents", *(("gh: Not Found (HTTP 404)", 1) if declared is None else (declared,)))
     return head
 
@@ -832,6 +837,7 @@ def test_status_tests_posts_failure_at_the_first_command_that_fails(repo, outsid
     ("elsewhere", "not at pull request 5's head"),
     ("changed", "git status shows changes"),
     ("untracked", "git status shows changes"),
+    ("no base", "refs/remotes/origin/main"),
 ])
 def test_status_tests_refuses_a_checkout_that_is_not_the_head_and_posts_nothing(repo, outside, private_list,
                                                                                case, said):
@@ -843,6 +849,8 @@ def test_status_tests_refuses_a_checkout_that_is_not_the_head_and_posts_nothing(
         (repo / "first.txt").write_text("a changed line\n")
     if case == "untracked":
         (repo / "new.txt").write_text("a clean line\n")
+    if case == "no base":
+        run("git", "update-ref", "-d", "refs/remotes/origin/main", cwd=repo)
     done = run("jalon", "status", "tests", "5", cwd=repo)
     assert done.returncode == 1 and said in done.stderr
     assert calls(outside, STATUSES) == [] and not (repo / "ran-1").exists()
@@ -911,6 +919,7 @@ def test_status_tests_runs_at_the_top_of_a_checkout_whose_name_ends_in_a_space(a
     sibling.mkdir()
     run("git", "init", "-q", "-b", "main", checkout)
     commit(checkout, "first.txt", "a clean line\n", "the first commit")
+    run("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=checkout)  # a clone's copy of origin's main
     answer(outside, "repo-view", "PUBLIC\n")
     pull(outside, checkout, declared='[tests]\nplace = "here"\ncommands = ["touch ran-1"]\n')
     done = run("jalon", "status", "tests", "5", cwd=checkout)
@@ -934,6 +943,84 @@ def test_status_title_posts_on_a_closed_pull_request(repo, outside, private_list
     assert calls(outside, STATUSES) == [
         f"{STATUSES}{head} --hostname github.com -f state=success -f context=jalon/title "
         "-f description=The title passes the private list; posted by jalon status title"]
+
+
+# status tests: the comment of what each command printed.
+
+STATED = ("`jalon/tests` is posted as `{state}` on `{head}`: the commands the default branch declares, run here by "
+          "`jalon status tests` from (?P<began>{time}) to (?P<ended>{time}). Each command, the last line it printed and "
+          "its exit code:\n\n````\n")
+STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_status_tests_states_what_each_command_printed_in_one_comment(repo, outside, private_list, passes):
+    commit(repo, "gone.txt", "one\ntwo\n", "a file to delete")
+    assert run("git", "push", "-q", "origin", "main", cwd=repo).returncode == 0
+    run("git", "fetch", "-q", "origin", cwd=repo)
+    base = run("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+    run("git", "switch", "-q", "-c", "5-work", cwd=repo)
+    (repo / "added.txt").write_text("one\ntwo\n")
+    (repo / "first.txt").write_text("a clean line\nanother\nand a last one with no line break")
+    run("git", "rm", "-q", "gone.txt", cwd=repo)
+    run("git", "add", "first.txt", cwd=repo)
+    head = commit(repo, "added.txt", "one\ntwo\n", "the work")
+    commands = (["printf 'one\\n\\ntwo\\n\\n'", "echo out; echo 'err  ' >&2", "true"] if passes
+                else ["true", "echo failing; exit 3", "touch never"])
+    pull(outside, repo, head=head, declared="[tests]\nplace = \"here\"\ncommands = " + json.dumps(commands) + "\n")
+    done = run("jalon", "status", "tests", "5", cwd=repo)
+    assert done.returncode == (0 if passes else 1), done.stderr
+    shown = ("$ printf 'one\\n\\ntwo\\n\\n'\ntwo\nexit 0\n$ echo out; echo 'err  ' >&2\nerr  \nexit 0\n$ true\nexit 0\n````\n"
+             if passes else "$ true\nexit 0\n$ echo failing; exit 3\nfailing\nexit 3\n````\n\nThe 1 after it did not run.\n")
+    stated = (outside / "stdin").read_text()
+    assert re.fullmatch(STATED.format(state="success" if passes else "failure", head=head[:7], time=STAMP)
+                        + re.escape(shown + f"\nThe lines of each file the change touches, at `{base[:7]}` and at "
+                                    f"`{head[:7]}`:\n\n| File | Before | After |\n|---|---:|---:|\n"
+                                    "| `added.txt` | 0 | 2 |\n| `first.txt` | 1 | 3 |\n| `gone.txt` | 2 | 0 |\n"
+                                    "| All 3 | 3 | 5 |\n"), stated), stated
+    if passes:  # what each command printed, on either stream, reaches standard output as it was printed
+        assert done.stdout.startswith("one\n\ntwo\n\nout\nerr  \n"), done.stdout
+    description = f"3 commands passed at {head[:7]}" if passes else f"Command 2 of 3 exited 3 at {head[:7]}"
+    assert calls(outside, "") == [
+        "repo view --json url --jq .url",
+        "pr view 5 --repo https://github.com/owner/name --json state,headRefOid,baseRefName",
+        "api repos/owner/name/contents/jalon.toml --hostname github.com -H Accept: application/vnd.github.raw+json",
+        "repo view https://github.com/owner/name --json visibility --jq .visibility",
+        f"{STATUSES}{head} --hostname github.com -f state={'success' if passes else 'failure'} -f context=jalon/tests "
+        f"-f description={description}; run here by jalon status tests",
+        "repo view https://github.com/owner/name --json visibility --jq .visibility",
+        "pr comment 5 --repo https://github.com/owner/name --body-file -"]
+
+
+def test_status_tests_posts_its_status_but_not_a_comment_the_list_refuses(repo, outside, private_list):
+    head = pull(outside, repo, declared=f'[tests]\nplace = "here"\ncommands = ["echo as {NAME} said"]\n')
+    done = run("jalon", "status", "tests", "5", cwd=repo)
+    assert done.returncode == 1 and calls(outside, "pr comment") == []
+    assert calls(outside, STATUSES) == [
+        f"{STATUSES}{head} --hostname github.com -f state=success -f context=jalon/tests "
+        f"-f description=1 commands passed at {head[:7]}; run here by jalon status tests"]
+    assert "jalon: the comment of what each command printed is not posted:" in done.stderr
+    assert "private-name" in done.stderr
+
+
+def test_status_tests_passes_on_what_a_command_prints_before_its_line_ends(repo, outside, private_list, tmp_path):
+    signal = tmp_path / "signal"
+    signal.mkdir()
+    waits = f'printf started; touch "{signal}/printed"; while [ ! -f "{signal}/go" ]; do sleep 0.05; done; echo " done"'
+    pull(outside, repo, declared=f'[tests]\nplace = "here"\ncommands = [{json.dumps(waits)}]\n')
+    jalon = subprocess.Popen(["jalon", "status", "tests", "5"], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for _ in range(400):
+            if (signal / "printed").exists():
+                break
+            time.sleep(0.05)
+        ready = select.select([jalon.stdout], [], [], 5)[0]  # the command is still running: no line has ended
+        seen = os.read(jalon.stdout.fileno(), 100) if ready else b""
+    finally:
+        (signal / "go").touch()
+        out, err = jalon.communicate(timeout=60)
+    assert seen == b"started", err
+    assert jalon.returncode == 0 and seen + out.split(b"\n", 1)[0] == b"started done"
 
 
 # status review: the status on the maintainer's word, and its comment.
@@ -1688,7 +1775,10 @@ def opened(repo, outside, reviewer):
     answer(outside, "repo-url", address + "\n")
     answer(outside, "pr-view", json.dumps({"title": "change: the work", "body": "Closes #7.\n\nWhat changed, and why.",
                                            "headRefOid": tip, "closingIssuesReferences": [
-                                               {"number": 7, "url": f"{address}/issues/7"}]}))
+                                               {"number": 7, "url": f"{address}/issues/7"}],
+                                           "comments": [{"author": {"login": "someone"}, "authorAssociation": "OWNER",
+                                                         "body": "Tested.", "createdAt": "2026-11-29T11:00:00Z",
+                                                         "isMinimized": False, "url": f"{address}/pull/23"}]}))
     answer(outside, "issue-view-7", json.dumps({
         "title": "Do the work", "body": "## Done when\n\n- `true` exits 0.",
         "comments": [{"author": {"login": "someone"}, "createdAt": "2026-11-29T10:00:00Z", "body": "Started."}],
@@ -1729,7 +1819,9 @@ def test_review_runs_one_read_in_a_clone_at_the_head_prints_its_verdict_and_post
         "# Do the work\n\n## Done when\n\n- `true` exits 0.\n\n## Comment by someone, 2026-11-29T10:00:00Z\n\n"
         "Started.\n")
     assert (folder / "beside" / "ISSUE-1.md").read_text() == "# The whole\n\nAll of it.\n"
-    assert (folder / "beside" / "PR-23.md").read_text() == "# change: the work\n\nCloses #7.\n\nWhat changed, and why.\n"
+    assert (folder / "beside" / "PR-23.md").read_text() == (
+        "# change: the work\n\nCloses #7.\n\nWhat changed, and why.\n\n## Comment by someone, 2026-11-29T11:00:00Z\n\n"
+        "Tested.\n")
     assert (folder / "events.jsonl").read_text() == events(FINISHED)
     # The round's record, whole: the wall time, a whole number, is the one part a run does not fix.
     assert re.sub(r'"wall_seconds": \d+,', '"wall_seconds": N,', (folder / "record.md").read_bytes().decode()) == (
@@ -1740,7 +1832,7 @@ def test_review_runs_one_read_in_a_clone_at_the_head_prints_its_verdict_and_post
         '"tokens": {"input": 649983, "cached_input": 579712, "output": 9459}}\n```\n')
     assert calls(outside, "") == [  # reads of this checkout's repository, GH_REPO left out, then the one post
         "repo view --json url --jq .url",
-        f"pr view 23 --repo {address} --json title,body,headRefOid,closingIssuesReferences",
+        f"pr view 23 --repo {address} --json title,body,headRefOid,closingIssuesReferences,comments",
         f"issue view 7 --repo {address} --json {READ}", f"issue view 1 --repo {address} --json {READ}",
         f"repo view {address} --json visibility --jq .visibility GH_REPO=someone/else",  # named: GH_REPO is not read
         f"pr comment 23 --repo {address} --body-file {folder / 'record.md'}"]  # the file the folder keeps, itself
