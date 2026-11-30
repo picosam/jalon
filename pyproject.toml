@@ -1,6 +1,6 @@
 [project]
 name = "jalon"
-version = "0.0.0"
+version = "0.1.0"
 description = "Carries a piece of work from a scoped GitHub issue to a merged, deployed change: thin commands over gh and git."
 readme = "README.md"
 license = "MIT"

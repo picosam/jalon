@@ -602,6 +602,16 @@ The `scope` skill is copied from this repository's `skills/scope/` into the
 skills folder of the agent that scopes (for Claude Code, `.claude/skills/scope/`
 in the project): the built package carries the commands only, not the skill.
 
+## Releases
+
+A release is cut only on the maintainer's word, at the head commit of the
+pull request that sets its number in `pyproject.toml`, once its three
+statuses are on it and just before that commit lands on `main`. GitHub makes
+its tag, which cannot move or be used again: releases are immutable in this
+repository, so a number is spent the moment its release is published. A
+repository pins a release by the commit id of its tag. No command of jalon's
+cuts a release yet: the first ones are cut by hand, with `gh release create`.
+
 ## Tests
 
     uv run --python 3.15 pytest
