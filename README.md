@@ -20,7 +20,8 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
 | `jalon open` | Opens one ready pull request from the branch `HEAD` is on, against the default branch, with a body that opens with the line closing its issue; on a repository that is not private the title and the body pass the private list first. It refuses a branch `origin` does not hold at `HEAD`'s commit, pushes nothing and posts no status. |
-| `jalon finish` | Deletes a merged pull request's branch in this clone and brings it onto the base branch at the remote's commit, after refusing a branch that is not the merged head; changes nothing on GitHub. |
+| `jalon land` | Pushes an open pull request's head commit to its base branch through `jalon push`, after refusing a head that is not one commit on the base branch's commit at `origin`, then runs `jalon finish` at once, without waiting for GitHub. It reads no status and posts none. |
+| `jalon finish` | Deletes a merged pull request's branch in this clone, or, run by `jalon land`, the branch of one it has just pushed, and brings the clone onto the base branch at the remote's commit, after refusing a branch that is not the pull request's head; changes nothing on GitHub. |
 | `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, keeps the round's record and posts it as one comment on the pull request; posts no status. |
 
 ## The private list
@@ -169,6 +170,10 @@ branch, once the three statuses are on that commit:
 
     jalon push origin <sha>:refs/heads/<default branch>
 
+`jalon land <n>` makes that push, after refusing a head that is not one
+commit on the default branch, and then runs `jalon finish <n>`: see "Landing
+a pull request".
+
 GitHub refuses that push while a required status is missing on the pushed
 commit. It reads the pushed commit only: the commits under it need none. The
 commit on the default branch is then the one that was tested, written by git
@@ -300,6 +305,59 @@ Its limits:
   title` does, once the pull request is open;
 - it adds the closing line whatever the body file holds.
 
+## Landing a pull request
+
+`jalon land <n>` pushes pull request `<n>`'s head commit to its base branch
+and then finishes its work in the clone it runs in. It is run on the
+maintainer's word for that pull request at that head (`AGENTS.md`); nothing
+in it knows the word.
+
+It reads pull request `<n>` of the checkout's repository (read with
+`GH_REPO` left out) with `gh pr view <n> --repo <address> --json
+state,headRefOid,baseRefName`.
+
+It refuses, exit 1 and pushing nothing, a pull request that is not open;
+and, after `git fetch origin`, a head commit whose parents are not exactly
+one commit, the base branch's commit at `origin`, naming both commits: a
+branch of more than one commit, squashed first as `AGENTS.md` says; one
+built on another pull request's branch, which lands after that one; one on
+an older commit of the base branch, which takes the base branch in and is
+tested again; and a merge commit. The base branch's commit is read with `git
+show-ref --verify --hash refs/remotes/origin/<base>`, as `jalon finish`
+reads a branch.
+
+It pushes the head commit through the code of `jalon push`, as `jalon push
+origin <head>:refs/heads/<base>`. Where git or the remote refuses the push,
+it exits 1 after git's own words, the base branch on the remote unchanged,
+and runs nothing more.
+
+It runs, last, `jalon finish <n>`, at once, without waiting for GitHub to
+show the pull request as merged. Run so, `jalon finish` takes the pull
+request as landed, whatever GitHub shows, where `origin`'s base branch is at
+the pushed commit after its fetch, and its line says "landed" in place of
+"merged"; run alone, it still refuses a pull request that is not merged.
+`jalon land` then prints one line, the head commit landed on the base branch
+and `jalon finish`'s line, and exits 0. Where `jalon finish` refuses, the
+head is on the base branch and the clone is not tidied: it says so, the
+landing first and then why, and exits 1; `jalon finish <n>` is then run by
+hand once it can be. That line does not begin with `refused:`, which reads
+as nothing having changed.
+
+It posts no status, writes no comment, and runs no merge, release or squash.
+
+Its limits:
+
+- it reads none of the three statuses, which GitHub's branch rule requires
+  of the pushed commit: on a repository whose branch rule does not require
+  them, it lands without them;
+- it lands one pull request per run, and one built on another's branch lands
+  after that one;
+- it does not wait for GitHub: it tidies the clone once `origin` holds the
+  head, and GitHub shows the pull request as merged, deletes its branch and
+  closes its issue after it, within five seconds when measured on
+  2026-11-29, so the clone keeps `origin`'s copy of the branch until a later
+  fetch prunes it.
+
 ## Finishing a merged pull request's work
 
 `jalon finish <n>` ends the work of pull request `<n>` of the checkout's
@@ -341,7 +399,11 @@ deploy.
 After a landing by push (see "What the merge gate enforces"), GitHub reports
 the pull request as `MERGED`, with its head commit as the merge commit, and
 `jalon finish` runs as after any merge. The branch's commit is then on the
-base branch, where `git branch -d` would delete the branch as well.
+base branch, where `git branch -d` would delete the branch as well. Run by
+`jalon land` (see "Landing a pull request"), it does not ask for `MERGED`,
+it compares the branch with the commit just pushed in place of the head
+GitHub gives, and after its fetch it refuses, keeping the branch, where
+`origin`'s base branch is not at that commit; its line says "landed".
 
 The deletion is forced because a squash merge never puts the branch's
 commits on the base branch: measured on 2026-11-28 with git 2.54.0, after a

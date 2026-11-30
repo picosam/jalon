@@ -34,15 +34,16 @@ def _at(head: str) -> str | None:
         return None
 
 
-def finish(number: int) -> str:
-    """Delete pull request `number`'s branch here once it has merged; returns the line that says what was done."""
+def finish(number: int, pushed: str | None = None) -> str:
+    """Delete pull request `number`'s branch here once it has merged, or, run by `jalon land`, once `origin`'s base
+    branch is at `pushed`, the head it pushed, whatever GitHub shows; returns the line that says what was done."""
     repo = _repository()
     pull = json.loads(_gh("pr", "view", str(number), "--repo", repo, "--json", FIELDS, env=_here()))
-    if pull["state"] != "MERGED":
+    if pushed is None and pull["state"] != "MERGED":
         raise Refused(f"pull request {number} is {pull['state'].lower()}, not merged: nothing is changed")
     if pull["isCrossRepository"]:
         raise Refused(f"pull request {number}'s head is in another repository: nothing is changed")
-    head, base, merged = pull["headRefName"], pull["baseRefName"], pull["headRefOid"]
+    head, base, merged = pull["headRefName"], pull["baseRefName"], pushed or pull["headRefOid"]
     if (at := _at(head)) is None:
         raise Refused(f"this clone has no branch {head}: nothing is changed")
     if at != merged:
@@ -51,6 +52,9 @@ def finish(number: int) -> str:
     if _on() == f"refs/heads/{head}" and leak._git(".", "--no-optional-locks", "status", "--porcelain"):
         raise Refused(f"git status shows changes on branch {head}: nothing is changed")
     leak._git(".", "fetch", "--prune", "origin")
+    if pushed and (tip := leak._git(".", "show-ref", "--verify", "--hash",
+                                    f"refs/remotes/origin/{base}").strip()) != pushed:
+        raise Refused(f"origin's {base} is at {tip}, not at {pushed}, the head pushed: branch {head} is kept")
     if _on() == f"refs/heads/{head}":
         leak._git(".", "switch", base)
     if _on() == f"refs/heads/{base}":
@@ -60,4 +64,4 @@ def finish(number: int) -> str:
     leak._git(".", "branch", "-D", head)
     on = _on()
     where = f"HEAD is on {on.removeprefix('refs/heads/')}" if on else "HEAD is on no branch"
-    return f"pull request {number} merged: deleted branch {head} (was {at[:7]}); {where}"
+    return f"pull request {number} {'landed' if pushed else 'merged'}: deleted branch {head} (was {at[:7]}); {where}"

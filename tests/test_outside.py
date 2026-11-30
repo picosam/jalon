@@ -1514,6 +1514,145 @@ def test_finish_refusing_uncommitted_changes_leaves_the_index_as_it_was(repo, ou
     assert (repo / ".git" / "index").read_bytes() == index
 
 
+# land: a pull request's head pushed to its base branch, then finished here.
+
+LANDING = "state,headRefOid,baseRefName"
+
+
+def landing(outside, repo, state="OPEN"):
+    """Pull request 7 of owner/name, from 7-work into main, at 7-work's commit, which is pushed: one commit on main,
+    made here unless the test made the branch. The answers, one for each list of fields read, as GitHub gives them,
+    have the shape `gh pr view 41 --json` printed on 2026-11-30; those GitHub gives once the head is on main are
+    kept for `github`. Returns the head."""
+    if branch(repo, "7-work") == "":
+        run("git", "switch", "-q", "-c", "7-work", cwd=repo)
+        commit(repo, "work.txt", "a clean line\n", "the work")
+    head = branch(repo, "7-work")
+    assert run("git", "push", "-q", "origin", "7-work", cwd=repo).returncode == 0
+    answer(outside, "repo-url", "https://github.com/owner/name\n")
+    full = {"baseRefName": "main", "headRefName": "7-work", "headRefOid": head, "isCrossRepository": False}
+    for fields in (LANDING, FIELDS):
+        for now, key in ((state, "out"), ("MERGED", "merged")):
+            shape = {name: value for name, value in {**full, "state": now}.items() if name in fields.split(",")}
+            (outside / f"pr-view--json-{fields}.{key}").write_text(json.dumps(shape, separators=(",", ":")))
+    return head
+
+
+def github(outside, repo):
+    """What GitHub does once the head is on main, at once here: the remote's post-receive hook runs a script that
+    makes the pull request show merged and deletes its branch. GitHub took up to five seconds when measured."""
+    remote = repo.parent / "remote.git"
+    script = outside / "merge"
+    script.write_text(f'#!/bin/sh\nfor f in "{outside}"/pr-view--json-*.merged; do cp "$f" "${{f%.merged}}.out"; done\n'
+                      f'git --git-dir="{remote}" update-ref -d refs/heads/7-work\n')
+    script.chmod(0o755)
+    hook = remote / "hooks" / "post-receive"
+    hook.write_text(f'#!/bin/sh\nexec "{script}"\n')
+    hook.chmod(0o755)
+
+
+def asked(outside):
+    """The stand-in gh's calls, each cut to its subcommand."""
+    return [" ".join(line.split()[:2]) for line in calls(outside, "")]
+
+
+def landed(head):
+    return f"landed {head} on main; pull request 7 landed: deleted branch 7-work (was {head[:7]}); HEAD is on main\n"
+
+
+@pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
+def test_land_refuses_a_pull_request_that_is_not_open(repo, outside, private_list, state):
+    landing(outside, repo, state=state)
+    before = snapshot(repo), remote_tip(repo)
+    done = run("jalon", "land", "7", cwd=repo, env={"GH_REPO": "someone/else"})
+    said = f"pull request 7 is {state.lower()}, not open: nothing is pushed"
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+    assert (snapshot(repo), remote_tip(repo)) == before
+    assert calls(outside, "") == ["repo view --json url --jq .url",
+                                  f"pr view 7 --repo https://github.com/owner/name --json {LANDING}"]
+
+
+@pytest.mark.parametrize("case", ["one commit", "two commits", "main moved", "main merged in"])
+def test_land_pushes_a_head_only_where_it_is_one_commit_on_the_base_branch_at_origin(repo, outside, private_list,
+                                                                                     case):
+    landing(outside, repo)
+    if case == "two commits":  # a branch not squashed, or one built on another pull request's branch
+        commit(repo, "more.txt", "a clean line\n", "more work")
+    if case.startswith("main"):  # another landing, pushed by address: origin/main here is older until a fetch
+        moved = run("git", "commit-tree", "main^{tree}", "-p", "main", "-m", "another change", cwd=repo).stdout.strip()
+        url = run("git", "remote", "get-url", "origin", cwd=repo).stdout.strip()
+        assert run("git", "push", "-q", url, f"{moved}:refs/heads/main", cwd=repo).returncode == 0
+    if case == "main merged in":  # a head of two parents
+        run("git", "fetch", "-q", "origin", cwd=repo)
+        assert run("git", "merge", "-q", "--no-edit", "refs/remotes/origin/main", cwd=repo).returncode == 0
+    head = landing(outside, repo)
+    github(outside, repo)
+    tip = remote_tip(repo)[0]
+    done = run("jalon", "land", "7", cwd=repo)
+    if case == "one commit":
+        assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
+        assert remote_tip(repo) == [head] and branch(repo, "main") == head and branch(repo, "7-work") == ""
+        assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+        return
+    said = (f"pull request 7's head {head} is not one commit on {tip}, main at origin: squash the branch to one "
+            "commit on it and test again; nothing is pushed")
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+    assert remote_tip(repo) == [tip] and branch(repo, "7-work") == head
+    assert asked(outside) == ["repo view", "pr view"]
+
+
+def test_land_tidies_the_clone_at_once_while_github_still_shows_the_pull_request_open(repo, outside, private_list):
+    head = landing(outside, repo)  # no `github`: the pull request stays open on the stand-in
+    done = run("jalon", "land", "7", cwd=repo)
+    assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
+    assert remote_tip(repo) == [head] and branch(repo, "main") == head and branch(repo, "7-work") == ""
+    assert remote_tip(repo, "refs/heads/7-work") == [head]  # GitHub has not deleted it, so origin's copy is kept
+    assert run("git", "rev-parse", "refs/remotes/origin/7-work", cwd=repo).stdout.strip() == head
+    assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+
+
+def test_land_runs_no_finish_where_the_push_is_refused(repo, outside, private_list):
+    head = landing(outside, repo)
+    github(outside, repo)
+    hook = repo.parent / "remote.git" / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'a rule of the remote refuses this push' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    tip = remote_tip(repo)
+    done = run("jalon", "land", "7", cwd=repo)
+    said = done.stderr.splitlines()
+    assert (done.returncode, done.stdout) == (1, "")
+    assert said[-1] == f"jalon: refused: the push of {head} to main was refused: nothing is landed"
+    assert any("a rule of the remote refuses this push" in line for line in said[:-1])  # git's own words first
+    assert remote_tip(repo) == tip and branch(repo, "7-work") == head
+    assert asked(outside) == ["repo view", "pr view", "repo view"]  # the push check's read; no finish
+
+
+def test_land_says_the_head_landed_where_jalon_finish_refuses(repo, outside, private_list):
+    head = landing(outside, repo)
+    github(outside, repo)
+    run("git", "reset", "-q", "--hard", "HEAD~1", cwd=repo)  # the branch was squashed and pushed from elsewhere
+    old = branch(repo, "7-work")
+    done = run("jalon", "land", "7", cwd=repo)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.splitlines()[-1] == (f"jalon: landed {head} on main; the clone is not tidied: branch 7-work is "
+                                            f"at {old}, not at pull request 7's head {head}: nothing is changed")
+    assert remote_tip(repo) == [head] and branch(repo, "7-work") == old
+    assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+
+
+
+def test_land_keeps_a_branch_at_a_newer_commit_than_the_one_it_pushed(repo, outside, private_list):
+    head = landing(outside, repo)
+    newer = commit(repo, "more.txt", "a clean line\n", "more work, pushed while the head landed")
+    assert run("git", "push", "-q", "origin", "7-work", cwd=repo).returncode == 0
+    finishing = outside / f"pr-view--json-{FIELDS}.out"  # GitHub's second answer gives the newer head
+    finishing.write_text(finishing.read_text().replace(head, newer))
+    done = run("jalon", "land", "7", cwd=repo)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.splitlines()[-1] == (f"jalon: landed {head} on main; the clone is not tidied: branch 7-work is "
+                                            f"at {newer}, not at pull request 7's head {head}: nothing is changed")
+    assert remote_tip(repo) == [head] and branch(repo, "7-work") == newer
+
 # review: one read of a pull request, run here with a stand-in codex; on a verdict its record is posted.
 
 WARNING = {"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "a configuration warning"}}
