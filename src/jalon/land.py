@@ -29,8 +29,8 @@ def land(number: int) -> int:
     leak._git(".", "fetch", "origin")
     tip = leak._git(".", "show-ref", "--verify", "--hash", f"refs/remotes/origin/{base}").strip()  # never a tag
     if leak._git(".", "rev-list", "--parents", "-n", "1", head).split()[1:] != [tip]:
-        raise Refused(f"pull request {number}'s head {head} is not one commit on {tip}, {base} at origin: squash the "
-                      "branch to one commit on it and test again; nothing is pushed")
+        raise Refused(f"pull request {number}'s head {head} is not one commit on {tip}, {base} at origin: rebase the "
+                      "branch on it as one commit and test again; nothing is pushed")
     if leak.push(["origin", f"{head}:refs/heads/{base}"]):
         raise Refused(f"the push of {head} to {base} was refused: nothing is landed")
     try:

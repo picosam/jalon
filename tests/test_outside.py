@@ -1594,11 +1594,16 @@ def test_land_pushes_a_head_only_where_it_is_one_commit_on_the_base_branch_at_or
         assert remote_tip(repo) == [head] and branch(repo, "main") == head and branch(repo, "7-work") == ""
         assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
         return
-    said = (f"pull request 7's head {head} is not one commit on {tip}, main at origin: squash the branch to one "
-            "commit on it and test again; nothing is pushed")
+    said = (f"pull request 7's head {head} is not one commit on {tip}, main at origin: rebase the branch on it as one "
+            "commit and test again; nothing is pushed")
     assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
     assert remote_tip(repo) == [tip] and branch(repo, "7-work") == head
     assert asked(outside) == ["repo view", "pr view"]
+    if case == "main moved":  # the words followed: the branch's one commit put on main's new commit, then landed
+        assert run("git", "rebase", "-q", tip, cwd=repo).returncode == 0
+        assert run("git", "push", "-q", "--force", "origin", "7-work", cwd=repo).returncode == 0
+        rebased = landing(outside, repo)
+        assert run("jalon", "land", "7", cwd=repo).returncode == 0 and remote_tip(repo) == [rebased] != [head]
 
 
 def test_land_tidies_the_clone_at_once_while_github_still_shows_the_pull_request_open(repo, outside, private_list):
