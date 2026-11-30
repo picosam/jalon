@@ -10,4 +10,6 @@ commands = [
 ]
 
 [commits]
-# The default types, no scopes, no data folders: see the README, "Checking commits".
+# Four of the default types, in their order: the first that fits a commit is its type. Their meanings sit
+# beside the default list in src/jalon/commit.py, and in the README's "Checking commits". No scopes, no data folders.
+types = ["revert", "document", "fix", "change"]

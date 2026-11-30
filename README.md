@@ -510,21 +510,39 @@ branch nowhere.
 The rules are the `[commits]` table of `jalon.toml`:
 
     [commits]
-    types = ["change", "fix"]      # replaces the default list wholly
+    types = ["fix", "change"]      # replaces the default list wholly, in its order
     scopes = ["leak", "park"]      # none when absent
     retired = { plan = "design" }  # a name no longer used, and what to use
     data = ["records/"]            # folders a commit on the default branch may touch
 
-With no `types`, the types are `change`, `fix`, `refactor`, `guard`, `test`,
-`document`, `design`, `record`, `deliver`, `maintain` and `revert`. A subject
-reads `<type>[(<scope>)][!]: <subject>`, with a declared type and, where a
-scope is written, a declared scope; git's own `Revert "…"` and `Reapply "…"`
-pass where `revert` is a type. An empty `[commits]` takes the default types,
-no scope and no data folder; a repository with no `[commits]` is not checked.
+The first declared type that fits a commit is its type. With no `types`, the
+types are these ten, in this order, each with its meaning as
+`src/jalon/commit.py` gives it beside the list:
+
+1. `revert`: undoes an earlier commit whole; git's own `Revert "…"` and `Reapply "…"` pass.
+2. `record`: touches only files in a data folder `jalon.toml` declares.
+3. `test`: touches only tests.
+4. `design`: only words that record a decision or a plan.
+5. `deliver`: only a finished piece for someone outside the work.
+6. `document`: only words that describe or instruct the work, and nothing it does.
+7. `guard`: the repository's own checks on its work: its hooks, its gates, its required statuses.
+8. `maintain`: upkeep meant to change nothing the work does: dependencies, tooling, restructured code.
+9. `fix`: makes the work do what it already says it does.
+10. `change`: anything else: adds to or changes what the work does.
+
+`refactor` is no longer a default: such a commit is written `maintain`. A
+subject reads `<type>[(<scope>)][!]: <subject>`, with a declared type and,
+where a scope is written, a declared scope; git's own `Revert "…"` and
+`Reapply "…"` pass where `revert` is a type. An empty `[commits]` takes the
+default types, no scope and no data folder; a repository with no `[commits]`
+is not checked.
 
 `jalon commit message <file>` judges the subject of a commit message file: the
 first paragraph that `git stripspace --strip-comments` keeps, its lines joined
-by one space. `jalon commit branch`, while `HEAD` is the branch
+by one space. A subject it refuses is followed by the declared types, one per
+line in the order they are declared, each with its meaning where it is one of
+the ten defaults and by its name alone where it is not.
+`jalon commit branch`, while `HEAD` is the branch
 `refs/remotes/origin/HEAD` names, refuses a commit when a path it stages lies
 outside every declared data folder, a submodule included whatever its
 `ignore` setting; on any other branch, or with `HEAD`

@@ -1044,6 +1044,40 @@ def test_a_subject_outside_the_vocabulary_is_refused_by_the_hook(declared, subje
     assert done.returncode == 1 and "the commit subject" in done.stderr
 
 
+REFUSED_UNDER_THE_DEFAULTS = """\
+jalon: refused: the commit subject 'refactor: x': the type 'refactor' is not declared in jalon.toml [commits]
+the declared types, in order; the first that fits is the commit's type:
+  revert: undoes an earlier commit whole; git's own `Revert "…"` and `Reapply "…"` pass.
+  record: touches only files in a data folder `jalon.toml` declares.
+  test: touches only tests.
+  design: only words that record a decision or a plan.
+  deliver: only a finished piece for someone outside the work.
+  document: only words that describe or instruct the work, and nothing it does.
+  guard: the repository's own checks on its work: its hooks, its gates, its required statuses.
+  maintain: upkeep meant to change nothing the work does: dependencies, tooling, restructured code.
+  fix: makes the work do what it already says it does.
+  change: anything else: adds to or changes what the work does.
+"""
+
+REFUSED_UNDER_ITS_OWN_LIST = """\
+jalon: refused: the commit subject 'change: x': the type 'change' is not declared in jalon.toml [commits]
+the declared types, in order; the first that fits is the commit's type:
+  release
+  fix: makes the work do what it already says it does.
+"""
+
+
+@pytest.mark.parametrize("declaration, subject, refused", [
+    ("[commits]\n", "refactor: x", REFUSED_UNDER_THE_DEFAULTS),
+    ('[commits]\ntypes = ["release", "fix"]\n', "change: x", REFUSED_UNDER_ITS_OWN_LIST),
+])
+def test_a_refused_subject_is_followed_by_the_declared_types_in_their_order(repo, declaration, subject, refused):
+    commit(repo, "jalon.toml", declaration, "change: declare the commit rules")
+    (repo / "message.txt").write_text(f"{subject}\n")
+    done = run("jalon", "commit", "message", "message.txt", cwd=repo)
+    assert done.returncode == 1 and done.stderr == refused
+
+
 def test_the_hooks_read_the_declaration_head_records_not_the_working_tree(declared):
     (declared / "jalon.toml").write_text('[commits]\ntypes = ["feat"]\ndata = ["src/"]\n')
     run("git", "add", "jalon.toml", cwd=declared)
