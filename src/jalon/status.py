@@ -18,7 +18,6 @@ import subprocess
 import sys
 import time
 import tomllib
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import commit, leak
@@ -102,14 +101,20 @@ def _run(command: str, top: str) -> tuple[int, str]:
     return process.returncode, lines[-1] if lines else ""
 
 
-def _table(base: str, head: str, top: str) -> str:
-    """The lines of each file the change touches, at `base` and at `head`, the clean checkout's commit."""
+def _counts(base: str, head: str) -> list[list[str]]:
+    """The lines added and deleted, and the path, of each file that differs between two commits or trees."""
+    entries = leak._git(".", "diff", "--numstat", "-z", "--no-renames", base, head).split("\0")
+    return [entry.split("\t", 2) for entry in entries if entry]
+
+
+def _table(base: str, head: str) -> str:
+    """The lines of each file the change touches, at `base` and at `head`, as git counts them in the two commits."""
     rows, before, after = [], 0, 0
-    for entry in filter(None, leak._git(".", "diff", "--numstat", "-z", "--no-renames", base, head).split("\0")):
-        added, deleted, path = entry.split("\t", 2)
+    held = {path: added for added, _, path in _counts(_git("hash-object", "-t", "tree", "/dev/null"), head)}
+    for added, deleted, path in _counts(base, head):
         if added == "-":  # a file git counts no lines in, as it is not text
             continue
-        now = len((Path(top) / path).read_bytes().splitlines()) if (Path(top) / path).is_file() else 0
+        now = int(held.get(path, 0))
         was = now - int(added) + int(deleted)
         rows.append(f"| `{path}` | {was:,} | {now:,} |")
         before, after = before + was, after + now
@@ -134,7 +139,7 @@ def tests(number: int) -> int:
     commands = declared_tests(text)
     top = leak._git(".", "rev-parse", "--show-toplevel").removesuffix("\n")  # a name may end in a space
     base = _git("merge-base", head, f"refs/remotes/origin/{pull['baseRefName']}")
-    table = _table(base, head, top)
+    table = _table(base, head)
     began, ran = _now(), []
     for place, command in enumerate(commands, 1):
         print(f"jalon: {place} of {len(commands)}: {command}", file=sys.stderr, flush=True)
@@ -142,11 +147,11 @@ def tests(number: int) -> int:
         if ran[-1][1] != 0:
             break
     ended, code = _now(), ran[-1][1]
+    if (now := _git("rev-parse", "HEAD")) != head:
+        raise Refused(f"the checkout moved from {head[:7]} to {now[:7]} while the commands ran: nothing is posted")
     if code != 0:
         _post(repo, head, "jalon/tests", "failure",
               f"Command {len(ran)} of {len(commands)} exited {code} at {head[:7]}; run here by jalon status tests")
-    elif (now := _git("rev-parse", "HEAD")) != head:
-        raise Refused(f"the checkout moved from {head[:7]} to {now[:7]} while the commands ran: nothing is posted")
     else:
         _post(repo, head, "jalon/tests", "success",
               f"{len(commands)} commands passed at {head[:7]}; run here by jalon status tests")

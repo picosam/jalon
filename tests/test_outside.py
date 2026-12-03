@@ -907,11 +907,13 @@ def test_a_description_the_list_refuses_is_not_posted(repo, outside, private_lis
 
 # status: the answers to the first read of its pull request.
 
-def test_status_tests_posts_nothing_when_the_checkout_moved_while_the_commands_ran(repo, outside, private_list):
+@pytest.mark.parametrize("after", ["", "; exit 3"])
+def test_status_tests_posts_nothing_when_the_checkout_moved_while_the_commands_ran(repo, outside, private_list, after):
     commit(repo, "second.txt", "a clean line\n", "the second commit")
-    pull(outside, repo, declared='[tests]\nplace = "here"\ncommands = ["git checkout -q HEAD~1"]\n')
+    pull(outside, repo, declared=f'[tests]\nplace = "here"\ncommands = ["git checkout -q HEAD~1{after}"]\n')
     done = run("jalon", "status", "tests", "5", cwd=repo)
-    assert done.returncode == 1 and "moved" in done.stderr and calls(outside, STATUSES) == []
+    assert done.returncode == 1 and "moved" in done.stderr
+    assert calls(outside, STATUSES) == [] and calls(outside, "pr comment") == []
 
 
 def test_status_tests_runs_at_the_top_of_a_checkout_whose_name_ends_in_a_space(alone, outside, private_list):
@@ -990,6 +992,17 @@ def test_status_tests_states_what_each_command_printed_in_one_comment(repo, outs
         f"-f description={description}; run here by jalon status tests",
         "repo view https://github.com/owner/name --json visibility --jq .visibility",
         "pr comment 5 --repo https://github.com/owner/name --body-file -"]
+
+
+def test_status_tests_counts_a_files_lines_in_the_head_commit_not_on_disk(repo, outside, private_list):
+    commit(repo, "built.txt", "one\ntwo\n", "a file a build writes")
+    run("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=repo)
+    run("git", "rm", "-q", "built.txt", cwd=repo)
+    pull(outside, repo, head=commit(repo, ".gitignore", "built.txt\n", "ignore it"))
+    (repo / "built.txt").write_text("built again\n")  # ignored, so git status still prints nothing
+    done = run("jalon", "status", "tests", "5", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    assert "| `built.txt` | 2 | 0 |\n| All 2 | 2 | 1 |\n" in (outside / "stdin").read_text()
 
 
 def test_status_tests_posts_its_status_but_not_a_comment_the_list_refuses(repo, outside, private_list):
