@@ -438,7 +438,9 @@ checkout is at its head commit, `git status --porcelain` prints nothing,
 the clone holds `origin`'s copy of the base branch,
 `refs/remotes/origin/<base>`. It posts nothing either when the checkout's
 `HEAD` is no longer that commit once the commands have run. The commands run
-with the rights of whoever runs it.
+with the rights of whoever runs it, and with its `PATH`: a declared command
+that names `jalon` meets the `jalon` that runs `jalon status tests`, where
+that one was started by `uv run` or `uvx`, which put it first on `PATH`.
 
 Once the status is posted, it states the run on the pull request in one
 comment (`gh pr comment <n> --body-file -`) and prints the comment's address.
@@ -526,10 +528,12 @@ merge-base` of the default branch and the head, in the clone), the issue's
 number and the names of the files beside the clone; no option, issue or
 description changes them, and the pull request's description is the author's
 account of the change. They send the reviewer to the rules in `AGENTS.md` as
-the default branch holds it, ask for each "Done when" line of the issue to be
-ruled met, not met or unclear, say that only a missed line or a broken rule
-blocks and that a clean verdict may carry notes, and ask for a report that
-ends with `VERDICT: clean to advance` or `VERDICT: changes requested`.
+the default branch holds it, with what it says a review does not report, and
+to the README as the default branch holds it for the limits it names, so that
+a limit a change adds excuses nothing in it; they ask for each "Done when"
+line of the issue to be ruled met, not met or unclear, say that only a missed
+line or a broken rule blocks and that a clean verdict may carry notes, and
+ask for a report that ends with `VERDICT: clean to advance` or `VERDICT: changes requested`.
 
 The reviewer is `codex exec -m <model> -c model_reasoning_effort=<effort> -s
 workspace-write -C <folder>/clone --json -o <folder>/report.md -`, with the
@@ -573,9 +577,10 @@ status review`. The steps this repository follows are in `AGENTS.md`.
 Its limits:
 
 - the Codex CLI must be on `PATH`; it was measured with 0.171.0-alpha.13.2;
-- the template is the one of the `jalon` that runs the read. In jalon's own
-  repository the read runs from the checkout at the pull request's head, so
-  a pull request that edits the template is read with its own words;
+- the template is the one of the `jalon` that runs the read: run from the
+  checkout at the pull request's head, a pull request that edits the template
+  is read with its own words. jalon's own repository runs its statuses and
+  reads from the default branch's commit, as its `AGENTS.md` says;
 - the clone is made by git from the repository's address: a repository that
   needs credentials is cloned only where git has them;
 - the rules are read from `AGENTS.md`, whatever the repository calls its own;

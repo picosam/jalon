@@ -22,11 +22,17 @@ def test_the_template_is_filled_with_nothing_but_what_the_read_names():
     'What matters for the verdict is the "Done when" lines and the rules.',
     'A finding blocks only when a "Done when" line of issue 7 is missed or a rule is broken. Anything else is a note',
     "a clean verdict may carry notes",
-    "Do not report what a required status already shows, such as the test suite's result, nor what the README "
-    "states as a limit.",
+    "Read them there, with what they say a review does not report, and apply all of it before you call a finding "
+    "blocking.",
+    "Where it names the README's limits, they are those of the README as the default branch holds it, "
+    "`git show origin/main:README.md`: a limit this change adds excuses nothing in it.",
     "Cite a file by its path in the repository, never by a path on this machine.",
     "End with one line, `VERDICT: clean to advance` when nothing blocks, or `VERDICT: changes requested` when "
     "something does.",
 ])
 def test_the_template_says_what_blocks_and_what_not_to_file(passage):
     assert passage in WORDS
+
+
+def test_the_template_restates_none_of_what_a_review_does_not_report():
+    assert "nor what the README" not in WORDS and "a required status already shows" not in WORDS

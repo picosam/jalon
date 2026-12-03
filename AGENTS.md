@@ -64,6 +64,8 @@ places three hooks, as executable files in its hooks folder:
 
 `jalon status tests <n>` and `jalon status title <n>` post `jalon/tests` and `jalon/title`.
 
+The statuses and the read of a pull request are run by `main`'s jalon, not by the pull request's own: in the checkout at its head, after `git fetch origin`, `jalon status` and `jalon review` are run as `uvx --python 3.15 --from "git+https://github.com/picosam/jalon@$(git rev-parse refs/remotes/origin/main)" jalon`.
+
 Once a pull request is open, the maintainer is asked what it passes: no read, one read, or left open. Whoever built it says which it advises, and why.
 
 The answer "one read" is an agent-relayed review window for that pull request at that head. Whoever built the change runs `jalon review <n> --model <model> --effort <effort>` once, with the model and effort put to the maintainer in that same question. On a verdict `jalon review` posts the record on the pull request itself, as written, after the private list.
