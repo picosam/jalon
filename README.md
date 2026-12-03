@@ -533,7 +533,8 @@ to the README as the default branch holds it for the limits it names, so that
 a limit a change adds excuses nothing in it; they ask for each "Done when"
 line of the issue to be ruled met, not met or unclear, say that only a missed
 line or a broken rule blocks and that a clean verdict may carry notes, and
-ask for a report that ends with `VERDICT: clean to advance` or `VERDICT: changes requested`.
+ask for a report that ends with `VERDICT: clean to advance` or `VERDICT:
+changes requested`.
 
 The reviewer is `codex exec -m <model> -c model_reasoning_effort=<effort> -s
 workspace-write -C <folder>/clone --json -o <folder>/report.md -`, with the
@@ -704,6 +705,10 @@ cuts a release yet: the first ones are cut by hand, with `gh release create`.
 ## Tests
 
     uv run --python 3.15 pytest
+
+The tests run side by side, one process for each core (`pytest-xdist`, with
+`-n auto` in `pyproject.toml`); `-n 0` after the command runs them one at a
+time.
 
 Tests call the code from inside. `tests/test_outside.py` is the exception: it
 runs the real command in a scratch repository with a stand-in `gh` (and, for
