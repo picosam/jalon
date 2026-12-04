@@ -6,6 +6,7 @@ Nothing here imports the tool. gitleaks and git are the real ones.
 """
 
 import base64
+import datetime
 import io
 import json
 import os
@@ -14,6 +15,7 @@ import select
 import shutil
 import subprocess
 import time
+import tomllib
 import zipfile
 
 import pytest
@@ -1987,3 +1989,346 @@ def test_open_refuses_and_creates_nothing(repo, outside, private_list, case, sai
     done = open_it(repo)
     assert done.returncode == 1 and done.stderr.startswith(f"jalon: refused: {said}"), done.stderr
     assert calls(outside, "pr create") == []
+
+
+# onboard: a repository measured, and nothing written.
+
+API = "api-repos/owner/name"
+PROTECTION = {"url": "https://example.org/protection", "required_status_checks": {
+    "contexts": ["jalon/tests", "jalon/title"], "checks": [{"context": "jalon/tests", "app_id": None}]},
+    "enforce_admins": {"url": "https://example.org/admins", "enabled": True}}
+LANDINGS = [  # days before the run, the subject, the paths, and whether it is a merge commit
+    (200, "the first commit", ["first.txt"], False), (40, "fix: a thing", ["src/a.txt"], False),
+    (30, "change(leak): more", ["src/b.txt", "docs/x.md"], False), (20, "Merge branch 'side'", ["records/r.txt"], True),
+    (10, "record: a figure", ["records/s.txt"], False), (5, "Tidy up", ["docs/y.md"], False)]
+DRAFT = '[commits]\ntypes = ["fix", "change", "record"]\nretired = { plan = "design" }\ndata = ["records/"]\n'
+
+
+def answered(standin, tail, out, code=0):
+    """An answer to one read of the scratch repository through `gh api`."""
+    path = standin / f"{API}{tail}.out"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(out if isinstance(out, str) else json.dumps(out))
+    path.with_suffix(".exit").write_text(str(code))
+
+
+def ago(days):
+    return datetime.datetime.now(datetime.UTC).replace(microsecond=0) - datetime.timedelta(days=days)
+
+
+@pytest.fixture
+def measured(alone, outside, tmp_path):
+    """A clone whose pushed `main` holds LANDINGS, each at its own committer time, the fourth a merge commit and the
+    fifth the merge commit of pull request 9; and GitHub's answers about it, a repository of owner/name that holds
+    two of the five labels and a rule that requires two of the three statuses."""
+    remote = tmp_path / "remote.git"
+    run("git", "init", "-q", "--bare", "-b", "main", remote)
+    run("git", "init", "-q", "-b", "main", alone)
+    run("git", "remote", "add", "origin", remote.as_uri(), cwd=alone)
+    ids = []
+    for days, subject, paths, merge in LANDINGS:
+        when = {f"GIT_{who}_DATE": ago(days).isoformat() for who in ("AUTHOR", "COMMITTER")}
+        if merge:
+            run("git", "switch", "-q", "-c", "side", cwd=alone)
+        for path in paths:
+            (alone / path).parent.mkdir(exist_ok=True)
+            (alone / path).write_text("a clean line\n")
+            run("git", "add", path, cwd=alone)
+        assert run("git", "commit", "-q", "-m", "on the side" if merge else subject, cwd=alone, env=when).returncode == 0
+        if merge:
+            run("git", "switch", "-q", "main", cwd=alone)
+            assert run("git", "merge", "-q", "--no-ff", "-m", subject, "side", cwd=alone, env=when).returncode == 0
+            run("git", "branch", "-q", "-D", "side", cwd=alone)
+        ids.append(run("git", "rev-parse", "HEAD", cwd=alone).stdout.strip())
+    assert run("git", "push", "-q", "origin", "main", cwd=alone).returncode == 0
+    run("git", "fetch", "-q", "origin", cwd=alone)
+    answer(outside, "repo-url", "https://github.com/owner/name\n")
+    answered(outside, "", {"visibility": "private", "default_branch": "main", "allow_merge_commit": False,
+                         "allow_squash_merge": True, "allow_rebase_merge": False, "allow_auto_merge": False,
+                         "delete_branch_on_merge": False, "url": "https://example.org/repo"})
+    answered(outside, "/branches/main/protection", PROTECTION)
+    answered(outside, "/rulesets", [[{"name": "tags", "target": "tag", "enforcement": "active"}]])  # lists come in pages
+    answered(outside, "/actions/workflows", [{"total_count": 1, "workflows": [
+        {"path": ".github/workflows/ci.yml", "state": "active"}]}])
+    answered(outside, "/collaborators", [[{"login": "someone", "role_name": "admin"}]])
+    answered(outside, "/keys", [[{"read_only": True}]])
+    answered(outside, "/commits/main", {"sha": ids[-1], "commit": {"message": "Tidy up"}})
+    answer(outside, "label-list", json.dumps([{"name": "quick"}, {"name": "bug"}, {"name": "decision"}]))
+    answer(outside, "pr-list", json.dumps([{"number": 9, "mergeCommit": {"oid": ids[4]}}, {"number": 3, "mergeCommit": None}]))
+    return alone, ids
+
+
+def state_of(repo):
+    """What #56 compares before and after a run: the refs, the changes, the stash and the clone's configuration."""
+    return [run("git", *args, cwd=repo).stdout for args in (
+        ("for-each-ref",), ("status", "--porcelain"), ("stash", "list"), ("config", "--list", "--local"))]
+
+
+def months(landings):
+    """The per-month lines for LANDINGS, the fifth of them the merge commit of a merged pull request."""
+    rows = {}
+    for days, _, _, merge in landings:
+        row = rows.setdefault(ago(days).strftime("%Y-%m"), [0, 0, 0])
+        row[0], row[1], row[2] = row[0] + 1, row[1] + merge, row[2] + (days == 10)
+    return [f"{month}: {row[0]}, {row[1]}, {row[2]}" for month, row in sorted(rows.items())]
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_onboard_measures_with_reads_alone_and_leaves_the_repository_as_it_was(measured, outside, tmp_path, draft):
+    repo, ids = measured
+    (repo / "untracked.txt").write_text("work in progress\n")
+    (repo / ".git" / "hooks" / "pre-push").write_text("#!/bin/sh\n")
+    (repo / ".git" / "hooks" / "pre-push").chmod(0o755)
+    (repo / ".git" / "hooks" / "commit-msg").write_text("#!/bin/sh\n")  # present, not executable
+    (tmp_path / "draft.toml").write_text(DRAFT)
+    before = state_of(repo)
+    done = run("jalon", "onboard", *(["--draft", tmp_path / "draft.toml"] if draft else []), cwd=repo,
+               env={"GH_REPO": "owner/other"})
+    assert done.returncode == 0, done.stderr
+    assert state_of(repo) == before and "?? untracked.txt" in before[1]
+    made = [line.removesuffix(" GH_REPO=owner/other") for line in calls(outside, "")]
+    assert "GH_REPO" not in (outside / "calls").read_text().splitlines()[0]  # the checkout's repository, not GH_REPO's
+    address = "https://github.com/owner/name"
+    pages = " --paginate --slurp"
+    assert made == ["repo view --json url --jq .url"] + [
+        f"api repos/owner/name{tail} --hostname github.com" for tail in ("", "/branches/main/protection")] + [
+        f"api repos/owner/name/rulesets --hostname github.com{pages}",
+        f"label list --repo {address} --limit 1000 --json name"] + [
+        f"api repos/owner/name{tail} --hostname github.com{pages}" for tail in (
+            "/actions/workflows", "/collaborators", "/keys")] + ["api repos/owner/name/commits/main --hostname github.com"] + [
+        f"pr list --repo {address} --state merged --base main --limit 10000 --json number,mergeCommit"]
+    writes = {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"}
+    for call in made:
+        words = call.split()
+        assert words[:2] in (["repo", "view"], ["label", "list"], ["pr", "list"]) or (
+            words[0] == "api" and not any(word.split("=")[0] in writes for word in words)), call
+    out = done.stdout.splitlines()
+    for line in [
+            "visibility: private",
+            "merge methods: merge_commit not allowed, squash_merge allowed, rebase_merge not allowed",
+            "allow_auto_merge: false", "delete_branch_on_merge: false",
+            'rule on main: {"required_status_checks": {"contexts": ["jalon/tests", "jalon/title"], "checks": '
+            '[{"context": "jalon/tests", "app_id": null}]}, "enforce_admins": {"enabled": true}}',
+            "rulesets: tags (tag, active)",
+            "labels held: decision, quick; lacking: parked, none, full",
+            "workflows GitHub lists: .github/workflows/ci.yml (active)",
+            "collaborators: someone (admin)", "deploy keys: 1",
+            "hooks folder: .git/hooks (core.hooksPath is not set); executable there: pre-push; "
+            "lacking: pre-commit, commit-msg",
+            "worktrees: 1; main is checked out in one",
+            f"private list: not held at {tmp_path / 'home' / '.config' / 'jalon' / 'private.toml'}",
+            f"gitleaks on PATH: {shutil.which('gitleaks')}",
+            f"refs/remotes/origin/main in this clone: {ids[-1]}", f"main on GitHub: {ids[-1]}",
+            "merged pull requests GitHub lists into main: 2", *months(LANDINGS),
+            "landings: 5; merge commits: 1; merge commit of a merged pull request: 1",
+            "first word of each subject: Tidy 1, record 1, Merge 1, change 1, fix 1",
+            "landings that touch one top-level entry alone: records 2, docs 1, src 1",
+            "landings that touch two or more: 1; landings that change no path: 0",
+            "labels to create: parked, none, full", "hooks to place in .git/hooks: pre-commit, commit-msg",
+            "the scope skill: no tracked SKILL.md sits in a folder named scope",
+            "the rule on main: required of the three statuses: jalon/tests, jalon/title; not required: jalon/review; "
+            "a pull request is not required",
+            "branches deleted on merge: no: a landed head branch stays until it is deleted by hand",
+            "[tests]: none proposed; a session reads the repository's own files for its test commands",
+            "What this version of jalon does not carry:", "- placing the hooks: each clone places them by hand",
+            "- a landing with no pull request", "- a type that takes no scope",
+            "- a check of a commit's type against its paths",
+            "- a data place that is the start of a file name: a data place is a folder",
+            "- a `codex` that is not on `PATH`"]:
+        assert line in out, line
+    assert "The two differ" not in done.stdout
+    judged = ["subjects the draft passes: 2 of 5", "  refused 2: it does not read <type>[(<scope>)][!]: <subject>",
+              "  refused 1: the scope 'leak' is not declared in jalon.toml [commits]",
+              "landings whose every path lies in a declared data folder: 2; merge commits: 1",
+              "[commits]", 'types = ["fix", "change", "record"]', 'retired = { "plan" = "design" }',
+              'data = ["records/"]']
+    silent = ["No --draft was given: the first words stand alone, and no [commits] is proposed.",
+              "[commits]: none proposed, as no --draft was given"]
+    assert all(line in out for line in (judged if draft else silent))
+    assert not any(line in out for line in (silent if draft else judged))
+
+
+def test_onboard_counts_the_period_since_gives_and_says_where_the_clone_and_github_differ(measured, outside):
+    repo, ids = measured
+    answered(outside, "/commits/main", {"sha": "f" * 40})
+    answered(outside, "/branches/main/protection", "gh: Branch not protected (HTTP 404)", 1)
+    answered(outside, "/keys", "gh: Not Found (HTTP 404)", 1)
+    for path in ("AGENTS.md", ".github/workflows/ci.yml", ".claude/settings.json", "skills/scope/SKILL.md", "docs/CLAUDE.md"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("a clean line\n")
+        run("git", "add", path, cwd=repo)  # tracked, in the index alone
+    run("git", "config", "core.hooksPath", "kept/hooks", cwd=repo)
+    run("git", "worktree", "add", "-q", "--detach", repo.parent / "second", cwd=repo)
+    run("git", "switch", "-q", "--detach", cwd=repo)
+    since = ago(25).astimezone(datetime.timezone(datetime.timedelta(hours=2)))
+    done = run("jalon", "onboard", "--since", since.isoformat(), cwd=repo)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    for line in [
+            "rule on main: none GitHub gives: gh: Branch not protected (HTTP 404)", "deploy keys: gh: Not Found (HTTP 404)",
+            "hooks folder: kept/hooks (core.hooksPath is kept/hooks); executable there: none; "
+            "lacking: pre-push, pre-commit, commit-msg",
+            "tracked under .github: .github/workflows/ci.yml",
+            "tracked instruction files: .claude/settings.json, AGENTS.md, docs/CLAUDE.md, skills/scope/SKILL.md",
+            "worktrees: 2; main is checked out in none",
+            f"refs/remotes/origin/main in this clone: {ids[-1]}", "main on GitHub: " + "f" * 40,
+            "The two differ, and nothing was fetched: what follows counts the clone's copy.", *months(LANDINGS),
+            "landings: 3; merge commits: 1; merge commit of a merged pull request: 1",
+            "the scope skill: tracked as skills/scope/SKILL.md",
+            "the rule on main: GitHub gives none; required of the three statuses: none; not required: jalon/tests, "
+            "jalon/title, jalon/review; a pull request is not required"]:
+        assert line in out, line
+    period = next(line for line in out if line.startswith("## The period, from "))
+    assert period.startswith(f"## The period, from {since.astimezone(datetime.UTC):%Y-%m-%dT%H:%M:%SZ} to ")
+
+
+@pytest.mark.parametrize("case, said", [
+    ("a date alone", "--since '2026-06-01' is not a time with its UTC offset"),
+    ("a time with no offset", "--since '2026-06-01T10:00:00' is not a time with its UTC offset"),
+    ("not TOML", "cannot be read as TOML"), ("no file", "cannot be read as TOML"),
+    ("no [commits]", "holds no [commits] table"),
+    ("a key rules refuses", "[commits] holds 'kinds', which this version does not read")])
+def test_onboard_refuses_a_period_or_a_draft_before_anything_is_read(measured, outside, tmp_path, case, said):
+    repo, _ = measured
+    draft = tmp_path / "draft.toml"
+    texts = {"not TOML": "[commits", "no [commits]": "[tests]\n", "a key rules refuses": '[commits]\nkinds = ["fix"]\n'}
+    if case in texts:
+        draft.write_text(texts[case])
+    option = ["--since", said.split("'")[1]] if "since" in said else ["--draft", draft]
+    done = run("jalon", "onboard", *option, cwd=repo)
+    assert (done.returncode, done.stdout) == (1, "") and said in done.stderr, done.stderr
+    assert calls(outside, "") == []
+
+
+def test_onboard_fetches_no_object_a_partial_clone_lacks(measured, outside, tmp_path):
+    repo, _ = measured
+    remote = tmp_path / "remote.git"
+    run("git", "config", "uploadpack.allowFilter", "true", cwd=remote)
+    run("git", "config", "uploadpack.allowAnySHA1InWant", "true", cwd=remote)
+    partial = tmp_path / "partial"
+    assert run("git", "clone", "-q", "--filter=tree:0", remote.as_uri(), partial).returncode == 0
+    packs = sorted((partial / ".git" / "objects" / "pack").iterdir())
+    done = run("jalon", "onboard", cwd=partial)
+    assert sorted((partial / ".git" / "objects" / "pack").iterdir()) == packs
+    assert done.returncode == 1 and done.stderr.startswith("jalon: refused: git log"), done.stderr
+
+
+def test_onboard_draws_nothing_from_a_read_github_refused(measured, outside):
+    repo, ids = measured
+    answered(outside, "/branches/main/protection", "gh: Resource not accessible (HTTP 403)", 1)
+    answered(outside, "/commits/main", "gh: Service Unavailable (HTTP 503)", 1)
+    done = run("jalon", "onboard", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    assert "rule on main: not read: gh: Resource not accessible (HTTP 403)" in out
+    assert "the rule on main: not read, so nothing is said of the statuses it requires or of a pull request" in out
+    assert "main on GitHub: not read: gh: Service Unavailable (HTTP 503)" in out
+    assert "The two differ" not in done.stdout and "required of the three statuses" not in done.stdout
+
+
+def test_onboard_reads_the_whole_checkout_from_a_subfolder_and_every_page_of_a_list(measured, outside):
+    repo, _ = measured
+    for path in (".github/workflows/ci.yml", "skills/scope/SKILL.md"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("a clean line\n")
+        run("git", "add", path, cwd=repo)
+    answered(outside, "/actions/workflows", [{"total_count": 2, "workflows": [{"path": "one.yml", "state": "active"}]},
+                                            {"total_count": 2, "workflows": [{"path": "two.yml", "state": "active"}]}])
+    answered(outside, "/keys", [[{"read_only": True}], [{"read_only": False}, {"read_only": True}]])
+    done = run("jalon", "onboard", cwd=repo / "docs")
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    for line in ["tracked under .github: .github/workflows/ci.yml", "the scope skill: tracked as skills/scope/SKILL.md",
+                 "workflows GitHub lists: one.yml (active), two.yml (active)", "deploy keys: 3"]:
+        assert line in out, line
+
+
+def test_onboard_counts_a_late_landing_after_an_old_one_and_a_path_git_would_quote(measured, outside, tmp_path):
+    repo, _ = measured
+    for days, subject, path in ((300, "fix: dated long ago", "other.txt"), (2, "record: a screen", 'records/12" display.txt')):
+        (repo / path).write_text("a clean line\n")
+        run("git", "add", path, cwd=repo)
+        when = {f"GIT_{who}_DATE": ago(days).isoformat() for who in ("AUTHOR", "COMMITTER")}
+        assert run("git", "commit", "-q", "-m", subject, cwd=repo, env=when).returncode == 0
+    assert run("git", "push", "-q", "origin", "main", cwd=repo).returncode == 0
+    table = {"types": ["fix", "change", "record"], "data": ["records/", "\U0001F4DA/"]}
+    (tmp_path / "draft.toml").write_text(f'[commits]\ntypes = {json.dumps(table["types"])}\n'
+                                         f'data = ["records/", "\U0001F4DA/"]\n', encoding="utf-8")
+    done = run("jalon", "onboard", "--draft", tmp_path / "draft.toml", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    for line in ["landings: 6; merge commits: 1; merge commit of a merged pull request: 1",
+                 "landings that touch one top-level entry alone: records 3, docs 1, src 1",
+                 "landings whose every path lies in a declared data folder: 3; merge commits: 1"]:
+        assert line in out, line
+    proposed = "\n".join(out[out.index("[commits]"):out.index("", out.index("[commits]"))])
+    assert tomllib.loads(proposed) == {"commits": table}
+
+
+def test_onboard_reads_no_patch_of_a_merge_commit_into_its_history(measured, outside):
+    # A live run showed it: the whole history was asked with a merge commit's patch, and a patch may hold any byte.
+    repo, _ = measured
+    run("git", "switch", "-q", "-c", "side", cwd=repo)
+    commit(repo, "marks.txt", "a line of \x01 and \x02 marks\n", "on the side")
+    run("git", "switch", "-q", "main", cwd=repo)
+    assert run("git", "merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side", cwd=repo).returncode == 0
+    assert run("git", "push", "-q", "origin", "main", cwd=repo).returncode == 0
+    done = run("jalon", "onboard", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    assert "landings: 6; merge commits: 2; merge commit of a merged pull request: 1" in done.stdout.splitlines()
+
+
+def test_onboard_refuses_a_shallow_clone_before_anything_is_read(measured, outside, tmp_path):
+    shallow = tmp_path / "shallow"
+    assert run("git", "clone", "-q", "--depth", "1", (tmp_path / "remote.git").as_uri(), shallow).returncode == 0
+    done = run("jalon", "onboard", cwd=shallow)
+    assert (done.returncode, done.stdout) == (1, "") and "this clone is shallow" in done.stderr, done.stderr
+    assert calls(outside, "") == []
+
+
+def test_onboard_counts_the_commit_it_printed_though_the_branch_moves_under_it(measured, outside, tmp_path):
+    # Another process moves the clone's copy of the branch while GitHub is read: here, back by one commit.
+    repo, ids = measured
+    (tmp_path / "bin" / "gh").rename(tmp_path / "bin" / "gh-as-set")
+    (tmp_path / "bin" / "gh").write_text(f'#!/bin/sh\n[ "$1 $2" = "pr list" ] && git -C "{repo}" update-ref '
+                                         f'refs/remotes/origin/main {ids[-2]}\nexec gh-as-set "$@"\n')
+    (tmp_path / "bin" / "gh").chmod(0o755)
+    done = run("jalon", "onboard", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    assert f"refs/remotes/origin/main in this clone: {ids[-1]}" in out
+    assert "landings: 5; merge commits: 1; merge commit of a merged pull request: 1" in out
+
+
+@pytest.mark.parametrize("key, entry, count, said", [
+    ("label-list", {"name": "bug"}, 1000, "holds 1,000 labels or more"),
+    ("pr-list", {"number": 1, "mergeCommit": None}, 10000, "10,000 merged pull requests or more")])
+def test_onboard_refuses_a_list_it_would_read_only_the_start_of(measured, outside, key, entry, count, said):
+    repo, _ = measured
+    answer(outside, key, json.dumps([entry] * count))
+    done = run("jalon", "onboard", cwd=repo)
+    assert done.returncode == 1 and said in done.stderr and "## Proposal" not in done.stdout, done.stderr
+
+
+def test_onboard_says_not_given_and_not_read_where_github_does_not_answer(measured, outside):
+    repo, _ = measured
+    answered(outside, "", {"visibility": "private", "default_branch": "main"})
+    answered(outside, "/branches/main/protection", "gh: Not Found (HTTP 404)", 1)
+    done = run("jalon", "onboard", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    for line in ["merge methods: merge_commit not given, squash_merge not given, rebase_merge not given",
+                 "allow_auto_merge: not given", "delete_branch_on_merge: not given",
+                 "rule on main: not read: gh: Not Found (HTTP 404)",
+                 "the rule on main: not read, so nothing is said of the statuses it requires or of a pull request",
+                 "branches deleted on merge: not given"]:
+        assert line in out, line
+
+
+def test_onboard_counts_from_the_second_it_prints_where_since_holds_a_fraction(measured, outside):
+    repo, _ = measured
+    tip = datetime.datetime.fromisoformat(run("git", "log", "-1", "--format=%cI", cwd=repo).stdout.strip())
+    done = run("jalon", "onboard", "--since", (tip + datetime.timedelta(milliseconds=500)).isoformat(), cwd=repo)
+    assert done.returncode == 0, done.stderr
+    assert "landings: 1; merge commits: 0; merge commit of a merged pull request: 0" in done.stdout.splitlines()
+    assert f"## The period, from {tip.astimezone(datetime.UTC):%Y-%m-%dT%H:%M:%SZ} to " in done.stdout

@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import commit, finish, land, leak, opening, park, review, start, status
+from . import commit, finish, land, leak, onboard, opening, park, review, start, status
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -78,6 +78,10 @@ def _parser() -> argparse.ArgumentParser:
     reviewed.add_argument("number", type=int, help="the pull request")
     reviewed.add_argument("--model", required=True, help="the reviewer's model, as codex exec -m takes it")
     reviewed.add_argument("--effort", required=True, help="the reviewer's reasoning effort")
+
+    measured = commands.add_parser("onboard", help="measure this checkout's repository read-only, print what it lacks")
+    measured.add_argument("--since", help="where the counted period starts: a time with its UTC offset (90 days ago)")
+    measured.add_argument("--draft", type=Path, help="a file holding a [commits] table to judge the period's subjects by")
     return top
 
 
@@ -127,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
                 return status.title(args.number)
             case "status", "review":
                 return status.review(args.number, args.word)
+            case "onboard", _:
+                onboard.onboard(args.since, args.draft)
             case "review", _:
                 return review.review(args.number, args.model, args.effort)
     except leak.Refused as refusal:

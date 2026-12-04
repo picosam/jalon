@@ -23,6 +23,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon land` | Pushes an open pull request's head commit to its base branch through `jalon push`, after refusing a head that is not one commit on the base branch's commit at `origin`, then runs `jalon finish` at once, without waiting for GitHub. It reads no status and posts none. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone, or, run by `jalon land`, the branch of one it has just pushed, and brings the clone onto the base branch at the remote's commit, after refusing a branch that is not the pull request's head; changes nothing on GitHub. |
 | `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, keeps the round's record and posts it as one comment on the pull request; posts no status. |
+| `jalon onboard` | Measures the checkout's repository read-only and prints its figures and what it lacks before it can take jalon on: its settings on GitHub, the clone's hooks, how its changes land month by month and over one period, and one proposal. It fetches nothing and writes nothing, here or on GitHub. |
 
 ## The private list
 
@@ -691,6 +692,141 @@ repository by its address, which keeps its host:
 The `scope` skill is copied from this repository's `skills/scope/` into the
 skills folder of the agent that scopes (for Claude Code, `.claude/skills/scope/`
 in the project): the built package carries the commands only, not the skill.
+
+`jalon onboard`, run in a checkout of the repository, prints which of these
+steps and of the hooks of "Checking commits" it still lacks.
+
+## Measuring a repository
+
+`jalon onboard [--since <time>] [--draft <file>]` measures the checkout's
+repository (read with `GH_REPO` left out) and prints, on standard output, its
+figures and one proposal. Every call it makes is a read: it fetches nothing,
+and writes nothing in the clone or on GitHub. It runs these commands, in this
+order, `<address>` being what the first prints and `<path>` that address's
+`repos/<owner>/<name>`:
+
+    git rev-parse --is-shallow-repository
+    gh repo view --json url --jq .url
+    gh api <path> --hostname <host>
+    gh api <path>/branches/<default branch>/protection --hostname <host>
+    gh api <path>/rulesets --hostname <host> --paginate --slurp
+    gh label list --repo <address> --limit 1000 --json name
+    gh api <path>/actions/workflows --hostname <host> --paginate --slurp
+    gh api <path>/collaborators --hostname <host> --paginate --slurp
+    gh api <path>/keys --hostname <host> --paginate --slurp
+    git rev-parse --git-path hooks
+    git config --get core.hooksPath
+    git ls-files -z --full-name :/
+    git worktree list --porcelain
+    git rev-parse --verify 'refs/remotes/origin/<default branch>^{commit}'
+    gh api <path>/commits/<default branch> --hostname <host>
+    gh pr list --repo <address> --state merged --base <default branch> --limit 10000 --json number,mergeCommit
+    git log -z --format=%x01%H%x02%P%x02%ct%x02%s --first-parent <the commit the clone holds there>
+    git log -z --format=%x01%H%x02%P%x02%ct%x02%s --name-only --diff-merges=first-parent --no-renames --no-walk=unsorted --stdin
+
+The last is handed, on its standard input, the commits of the first whose
+committer time lies in the period, and is not run where there is none. Every
+git command runs with `GIT_NO_LAZY_FETCH=1`: in a partial clone, an object
+the clone lacks is not fetched, and the run stops at git's refusal. Beside
+them it looks at the hooks folder's three files, at the private list's place
+(`~/.config/jalon/private.toml`, or the file `JALON_PRIVATE_LIST` names) and
+at `PATH`.
+
+What it prints, in five parts:
+
+- **The repository on GitHub**, from the second command's answer: its
+  visibility, whether each of the three merge methods is allowed,
+  `allow_auto_merge` and `delete_branch_on_merge`, each "not given" where
+  GitHub's answer leaves it out, as it does for an account that may not push. Then the rule on its
+  default branch as GitHub gives it, without its addresses, or GitHub's words
+  where it gives none; its rulesets, each with its target and enforcement;
+  which of the labels `decision`, `parked`, `none`, `quick` and `full` it
+  holds and which it lacks; the workflows GitHub lists, each with its state;
+  the collaborators, each with its role; and the number of deploy keys. Where
+  GitHub refuses the read of the rule, the rulesets, the workflows, the
+  collaborators, the deploy keys or the branch's commit, its words stand in
+  the answer's place and the run goes on; a refusal of any other read stops
+  the run. Only GitHub's "Branch not protected" is read as a branch with no
+  rule: after any other refusal the rule is "not read", and the proposal says
+  nothing of what it requires.
+- **This clone and this machine**: the hooks folder as `git rev-parse
+  --git-path hooks` gives it, `core.hooksPath` where it is set, and which of
+  `pre-push`, `pre-commit` and `commit-msg` that folder holds as executable
+  files; the tracked files under `.github`; the tracked instruction files
+  (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `SKILL.md` in any folder, and
+  every file under `.claude/`, `.agents/` and `.codex/`); how many worktrees
+  the clone has and whether the default branch is checked out in one; whether
+  the private list is a file at its place; and where `gitleaks` and `codex`
+  are on `PATH`, or `no`.
+- **How changes land**: the commit the clone holds at
+  `refs/remotes/origin/<default branch>` and the commit GitHub gives for the
+  branch, with one line where the two differ, since everything after it
+  counts the clone's copy, at the commit printed, even if the branch moves in
+  the clone while the command runs; where GitHub's is not read, nothing is
+  said of a difference. Then the number of merged pull requests GitHub
+  lists into the branch, and one line for each month, in UTC by committer
+  time, of the branch's whole first-parent history: the landings, those that
+  are merge commits, and those that are the merge commit of a merged pull
+  request.
+- **The period**, its two ends as UTC times: from `--since`, or from 90 days
+  before the run began, to the moment the run began. A landing is in the
+  period by its own committer time, wherever it sits in the history. Over it: the landings,
+  those that are merge commits and those that are a merged pull request's
+  merge commit; the first word of each subject with its count; for each
+  top-level entry, a folder or a file at the top of the tree, the landings
+  that touch it alone; the number that touch two or more; and the number
+  that change no path. A merge commit's paths are those it changes against
+  its first parent. With `--draft <file>`, a file holding a `[commits]` table
+  written as `jalon.toml`'s is (see "Checking commits"), it then prints how
+  many of the period's subjects the draft passes, each reason it gives for
+  the others with its count, and the landings whose every path lies in a
+  data folder the draft declares, with the number of them that are merge
+  commits. The table is checked and the subjects judged by the code that
+  checks `jalon.toml`'s and judges a commit's subject. Without `--draft` it
+  says that no `[commits]` is proposed.
+- **The proposal**, built from the reads above and nothing else: the labels
+  to create; the hooks to place; whether a tracked `SKILL.md` sits in a
+  folder named `scope`; which of `jalon/tests`, `jalon/title` and
+  `jalon/review` the rule on the default branch requires, and whether it
+  requires a pull request; whether the repository deletes branches on merge
+  (the two settings "What the merge gate enforces" says a landing relies
+  on); the draft's `[commits]` table, where one was given; that it proposes
+  no `[tests]`, which a session reads from the repository's own files; and
+  one fixed list of what this version of jalon does not carry: placing the
+  hooks, a landing with no pull request, a type that takes no scope, a check
+  of a commit's type against its paths, a data place that is the start of a
+  file name, and a `codex` that is not on `PATH`.
+
+It refuses, before anything is read, a `--since` that is not a time with its
+UTC offset, as `2026-01-31T00:00:00+00:00`, a date alone included: git reads
+a date alone as that day at the hour of the run. A fraction of a second in
+`--since` is dropped. It refuses in the same way a draft it cannot read as
+TOML, one that holds no `[commits]` table, and one whose table the check of
+`jalon.toml`'s refuses; and, before any call to GitHub, a shallow clone,
+whose history stops short. It refuses a repository GitHub does not give, and
+a clone that does not hold `refs/remotes/origin/<default branch>`. And it
+refuses, with what it had printed until then and no proposal, a repository
+that holds 1,000 labels or more, or 10,000 merged pull requests into the
+default branch or more: `gh` would give it the start of the list alone.
+
+Its limits:
+
+- what it prints names the repository, its people and its folders: it goes
+  to standard output and nowhere else, and whoever runs it keeps it out of a
+  public place;
+- it applies nothing: no label is created, no hook placed, no file written;
+- it does not read how the repository's own tools land a change, nor its
+  test commands: a session reads those by hand;
+- a ruleset is printed and proposed for nothing: the proposal reads the
+  branch rule alone;
+- the tracked files are those of the checkout's index, not of the default
+  branch;
+- a repository of 1,000 labels or 10,000 merged pull requests is not
+  measured;
+- a tracked path or a subject that is not UTF-8 stops the run at git's
+  output, which is then not read;
+- it was not measured on a repository in an organisation, nor on a plan that
+  cannot set a branch rule.
 
 ## Releases
 
