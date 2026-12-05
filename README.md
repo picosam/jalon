@@ -175,6 +175,12 @@ branch, once the three statuses are on that commit:
 commit on the default branch, and then runs `jalon finish <n>`: see "Landing
 a pull request".
 
+A commit that touches only a data folder `jalon.toml` declares can land with
+no pull request: the same push, of that commit, once the three statuses are
+on it. No command of jalon's posts a status on a commit that no pull request
+holds, so for now they are posted by hand; this repository's steps are in
+`AGENTS.md`.
+
 GitHub refuses that push while a required status is missing on the pushed
 commit. It reads the pushed commit only: the commits under it need none. The
 commit on the default branch is then the one that was tested, written by git

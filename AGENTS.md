@@ -48,7 +48,7 @@ places three hooks, as executable files in its hooks folder:
 3. A test is shown failing without its fix for the answer to a review finding or to a defect a live run showed, once, and for nothing else.
 4. New code is asked first: the issue says what new code the work needs and why nothing existing serves, or that it needs none.
 5. Python 3.15 and the standard library only: no runtime dependency.
-6. Every change goes through an issue and a pull request, small ones included.
+6. Every change goes through an issue and a pull request, small ones included, but one: a commit that touches only a data folder `jalon.toml` declares, which lands as "How a data commit lands" says.
 7. A step is done by hand three times, on real work, before the command that does it is written.
 8. A tag and a release are cut only on the maintainer's word.
 9. Every piece of the build pushes through `jalon push`.
@@ -81,3 +81,15 @@ A change reaches `main` as one commit. Where its branch holds more, whoever buil
 `jalon status review <n> --word "<words>"` posts `jalon/review`. It is run only on the maintainer's word, given for that pull request at that head, and it quotes the words on the pull request.
 
 On that same word, once the three statuses are on the head, whoever built the change runs `jalon land <n>`: it refuses a head that is not one commit on `main`, pushes the head commit to `main` through `jalon push`, and runs `jalon finish <n>` at once, without waiting for GitHub. GitHub then shows the pull request as merged, deletes its branch and closes its issue. No merge is armed, and none is run from the pull request.
+
+## How a data commit lands
+
+A commit that touches only a data folder `jalon.toml` declares, `decisions/` here, lands with no pull request. It is one commit on `main`'s head: `git show --format= --name-only <sha>` prints paths in a data folder only.
+
+No command of jalon's posts a status on a commit that no pull request holds, or lands one. Until one does, its statuses and its comments are posted by hand: each status with `gh api repos/picosam/jalon/statuses/<sha>`, each comment on the commit itself, and each description and comment passed through `jalon leak text` first, as rule 10 says.
+
+- `jalon/tests`, once each command under `[tests]`, as `main` declares them, has passed in a clean checkout at that commit, with `main`'s jalon first on `PATH`; one comment on the commit states the last line each printed and its exit code.
+- `jalon/title`, once the commit's subject has passed the private list (`jalon leak text`) and the vocabulary `jalon.toml` declares under `[commits]`.
+- `jalon/review`, only on the maintainer's word for that commit, quoted in a comment on the commit.
+
+Once the three are on it, the commit is pushed to `main` through `jalon push`: `jalon push origin <sha>:refs/heads/main`.
