@@ -84,7 +84,7 @@ On that same word, once the three statuses are on the head, whoever built the ch
 
 ## How a data commit lands
 
-A commit that touches only a data folder `jalon.toml` declares, `decisions/` here, lands with no pull request. It is one commit on `main`'s head: `git show --format= --name-only <sha>` prints paths in a data folder only.
+A commit that touches only a data folder `jalon.toml` declares, `decisions/` here, lands with no pull request. It is one commit on `main`'s head: `git show --format= --name-only --no-renames <sha>` prints paths in a data folder only.
 
 No command of jalon's posts a status on a commit that no pull request holds, or lands one. Until one does, its statuses and its comments are posted by hand: each status with `gh api repos/picosam/jalon/statuses/<sha>`, each comment on the commit itself, and each description and comment passed through `jalon leak text` first, as rule 10 says.
 

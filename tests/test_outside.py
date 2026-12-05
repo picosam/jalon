@@ -1435,7 +1435,17 @@ def test_start_posts_no_comment_the_list_refuses(repo, outside, private_list):
     issue(outside, linked=(f"15-{NAME}",))
     done = run("jalon", "start", "15", cwd=repo)
     assert done.returncode == 1 and "private-name" in done.stderr
-    assert calls(outside, "issue comment") == []
+    assert calls(outside, "issue develop") == [] and calls(outside, "issue comment") == []
+
+
+def test_start_makes_no_branch_whose_name_the_list_refuses(repo, outside, private_list):
+    # The name is the title lowercased and joined by `-`: it can spell what the title does not.
+    private_list.write_text(LIST + "\n[[rules]]\nid = \"private-joined\"\ndescription = \"a joined name\"\n"
+                                   "regex = '''amber-otter'''\n")
+    issue(outside, title="Amber otter release")
+    done = run("jalon", "start", "15", cwd=repo)
+    assert done.returncode == 1 and "private-joined" in done.stderr
+    assert calls(outside, "issue develop") == [] and calls(outside, "issue comment") == []
 
 
 def test_start_names_each_hook_this_clone_lacks(repo, outside, private_list):

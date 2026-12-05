@@ -82,6 +82,11 @@ def start(number: int) -> str:
         if not words:
             raise Refused(f"issue {number}'s title names no branch: link one by hand with gh issue develop")
         branch = f"{number}-{words}"
+    read_as = (f"as this issue's body was last edited at {issue['lastEditedAt']}" if issue["lastEditedAt"]
+               else f"as this issue was filed at {issue['createdAt']}; its body was never edited")
+    comment = f"Started by `jalon start` on branch `{branch}`. The criteria were read {read_as}."
+    if leak.is_public(repo):  # before the branch is made: its name can spell what the title does not
+        leak.check_text(comment)
     for line in _missing_hooks():
         print(line, file=sys.stderr)
     if linked and branch not in listed:  # gh issue develop would try to create it, not reuse it
@@ -90,10 +95,5 @@ def start(number: int) -> str:
     else:
         _gh("issue", "develop", str(number), "--repo", repo, "--base", default, "--name", branch, "--checkout",
             env=_here())
-    read_as = (f"as this issue's body was last edited at {issue['lastEditedAt']}" if issue["lastEditedAt"]
-               else f"as this issue was filed at {issue['createdAt']}; its body was never edited")
-    comment = f"Started by `jalon start` on branch `{branch}`. The criteria were read {read_as}."
-    if leak.is_public(repo):
-        leak.check_text(comment)
     _gh("issue", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here())
     return branch

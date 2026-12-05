@@ -256,8 +256,10 @@ comment.
 
 With no linked branch it makes one named `<n>-<name>`: `<name>` is the first
 three words of the issue's title, lowercased, each a run of ASCII letters and
-digits, joined by `-`. The name is not asked: a title is public already, and
-nothing else reaches `gh issue develop`. Where the title holds no such word it
+digits, joined by `-`. The name is not asked. Lowercased and joined, it can
+spell what the title does not, so on a repository that is not private it
+passes the private list with the comment below, before any branch is made.
+Where the title holds no such word it
 refuses; link a branch by hand with `gh issue develop`, and `jalon start`
 reuses it. With one GitHub lists it reuses that branch. In both cases it runs `gh issue develop <n> --base
 <default branch> --name <branch> --checkout`; a branch known only as an open
@@ -265,7 +267,9 @@ pull request's head is checked out with git, as above. Then it posts one
 comment on the issue: the branch,
 and the time the criteria were read as of, the body's last edit or, where it
 was never edited, the issue's creation. On a repository that is not private
-the comment passes the private list first and is not posted if refused. The
+the comment, and the branch's name in it, passes the private list before the
+branch is made or checked out; where the list refuses it, no branch is made,
+nothing is checked out and nothing is posted. The
 issue's own edit history then shows any later change to its criteria.
 
 It prints one line for each of the `pre-push`, `pre-commit` and `commit-msg`
