@@ -88,8 +88,10 @@ A commit that touches only a data folder `jalon.toml` declares, `decisions/` her
 
 No command of jalon's posts a status on a commit that no pull request holds, or lands one. Until one does, its statuses and its comments are posted by hand: each status with `gh api repos/picosam/jalon/statuses/<sha>`, each comment on the commit itself, and each description and comment passed through `jalon leak text` first, as rule 10 says.
 
+Before any status or comment is posted on it, the commit is pushed through `jalon push` to a branch of its own, since GitHub refuses both on a commit it has never received: `jalon push origin <sha>:refs/heads/<branch>`.
+
 - `jalon/tests`, once each command under `[tests]`, as `main` declares them, has passed in a clean checkout at that commit, with `main`'s jalon first on `PATH`; one comment on the commit states the last line each printed and its exit code.
 - `jalon/title`, once the commit's subject has passed the private list (`jalon leak text`) and the vocabulary `jalon.toml` declares under `[commits]`.
 - `jalon/review`, only on the maintainer's word for that commit, quoted in a comment on the commit.
 
-Once the three are on it, the commit is pushed to `main` through `jalon push`: `jalon push origin <sha>:refs/heads/main`.
+Once the three are on it, the commit is pushed to `main` through `jalon push`: `jalon push origin <sha>:refs/heads/main`. Once `main` holds the commit, its branch is deleted through `jalon push`: `jalon push origin --delete <branch>`.
