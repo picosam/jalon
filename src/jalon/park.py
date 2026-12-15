@@ -215,7 +215,10 @@ def close(number: int, record_file: Path, name: str, *, replaces: int | None = N
     open one and changes nothing on GitHub. The issue is read from this
     checkout's repository, and the folder must hold that repository's
     decisions only; `repo`, the one the issue was closed in, must be it: its
-    address, or `owner/name` where it is on github.com.
+    address, or `owner/name` where it is on github.com. An index link that
+    names a former name of the repository passes where GitHub resolves it to
+    this repository (`gh api repos/<owner>/<name>`, once per name); a link
+    that resolves elsewhere, or not at all, refuses.
 
     A decision it replaces loses its record, and git removes it: `git rm`
     on `decisions/<replaces>-*.md`, before anything is written, and git's own
@@ -245,8 +248,18 @@ def close(number: int, record_file: Path, name: str, *, replaces: int | None = N
     root.mkdir(parents=True, exist_ok=True)
     with _locked(root):
         lines = _index(root)
-        if strangers := [line["link"] for line in lines if not line["link"].startswith(f"{repository}/issues/")]:
-            raise Refused(f"{root} records decisions of another repository than {repository}: {strangers[0]}")
+        resolved: dict[str, str] = {}
+        for link in dict.fromkeys(line["link"] for line in lines if not line["link"].startswith(f"{repository}/issues/")):
+            stranger = f"{root} records decisions of another repository than {repository}: {link}"
+            if not (former := re.fullmatch(r"https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues/\d+", link)):
+                raise Refused(stranger)
+            if former[1] not in resolved:
+                try:
+                    resolved[former[1]] = _gh("api", f"repos/{former[1]}", "--jq", ".html_url", env=_here()).strip()
+                except Refused as failed:
+                    raise Refused(f"{stranger}, whose repository could not be resolved: {failed}") from None
+            if resolved[former[1]] != repository:
+                raise Refused(f"{stranger}, which GitHub resolves to {resolved[former[1]] or 'nothing'}")
         found = sorted(path.name for glob in (f"{number}-*.md", f".{number}-*.md.part") for path in root.glob(glob))
         found += ["its line in index.jsonl"] if any(line["number"] == number for line in lines) else []
         if found:

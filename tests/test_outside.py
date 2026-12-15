@@ -178,6 +178,43 @@ def test_park_close_takes_owner_and_name_for_a_repository_on_github_com_alone(ou
         assert calls(outside, "issue view") == []
 
 
+OLDER = [{"number": number, "title": f"Question {number}?", "closed": "2026-01-01",
+          "link": f"https://github.com/owner/old/issues/{number}", "file": f"{number}-older.md", "replaced_by": None}
+         for number in (1, 2)]
+
+
+@pytest.mark.parametrize("resolved, code", [("https://github.com/owner/new", 0), ("https://github.com/owner/other", 0),
+                                            ('{"message":"Not Found"}', 1)], ids=["renamed", "elsewhere", "unresolved"])
+def test_park_close_takes_an_index_link_naming_a_former_name_of_the_repository(outside, alone, resolved, code):
+    # #67: the repository was renamed from owner/old to owner/new, and its older index lines kept the former name.
+    # GitHub resolves that name, once for both lines: where to this repository, the record is written; where to
+    # another, or nowhere, the close refuses, names the link and writes nothing.
+    decision(outside, alone)
+    answer(outside, "repo-url", "https://github.com/owner/new\n")
+    view = json.loads((outside / "issue-view.out").read_text())
+    answer(outside, "issue-view", json.dumps({**view, "url": "https://github.com/owner/new/issues/7"}))
+    (alone / "decisions").mkdir()
+    index = alone / "decisions/index.jsonl"
+    index.write_text("".join(json.dumps(line) + "\n" for line in OLDER))
+    (outside / "api-repos/owner").mkdir(parents=True)
+    answer(outside, "api-repos/owner/old", resolved + "\n", code)
+    before = index.read_text()
+    done = run("jalon", "park", "close", "7", "--record-file", "record.md", "--name", "which-option")
+    if resolved == "https://github.com/owner/new":
+        assert (done.returncode, done.stdout) == (0, "decisions/7-which-option.md\n"), done.stderr
+        assert [json.loads(line) for line in index.read_text().splitlines()] == OLDER + [
+            {"number": 7, "title": "Which option?", "closed": "2026-01-03", "link": "https://github.com/owner/new/issues/7",
+             "file": "7-which-option.md", "replaced_by": None}]
+        assert index.read_text().startswith(before)
+    else:
+        assert done.returncode == 1 and "records decisions of another repository" in done.stderr
+        assert "https://github.com/owner/old/issues/1" in done.stderr
+        assert ("could not be resolved" in done.stderr) is (code == 1)
+        assert ("resolves to https://github.com/owner/other" in done.stderr) is (code == 0)
+        assert index.read_text() == before and not (alone / "decisions/7-which-option.md").exists()
+    assert calls(outside, "api") == ["api repos/owner/old --jq .html_url"]
+
+
 def files_under(folder):
     """Every file of the checkout, and git's index among them."""
     return {path: path.read_bytes() for path in folder.rglob("*")
@@ -211,6 +248,7 @@ def test_park_close_leaves_the_replaced_records_deletion_to_git(outside, alone, 
     before = files_under(alone)
     done = run("jalon", "park", "close", "9", "--record-file", "record.md", "--name", "which-option-again",
                "--replaces", "7")
+    assert calls(outside, "api") == []  # every link of the index names the checkout's repository: nothing to resolve
     if case in ("modified", "staged", "untracked"):
         assert done.returncode == 1 and "git did not remove the record of #7" in done.stderr
         assert files_under(alone) == before

@@ -37,6 +37,8 @@ def gh(monkeypatch):
             return "https://github.com/owner/name\n"
         if args[:2] == ("issue", "create"):
             return "https://example.org/8\n"
+        if args[0] == "api":  # no other name of the repository is known to GitHub here
+            raise Refused(f"gh api {args[1]}: Not Found (HTTP 404)")
         if args[:2] == ("issue", "close"):
             if fake.on_close:
                 fake.on_close()
