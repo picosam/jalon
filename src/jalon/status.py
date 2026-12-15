@@ -215,10 +215,10 @@ def title(number: int) -> int:
 REVIEWED = "On the maintainer's word, quoted in a comment on the pull request; posted by jalon status review"
 
 
-def review(number: int, word: str) -> int:
+def review(number: int, word: str, expected: str | None = None) -> int:
     """Post `jalon/review` on pull request `number`'s head on the maintainer's word: one comment quoting the words,
-    then the status. Nothing here checks who said them. On a repository that is not private, the words, the
-    comment and the description pass the private list first."""
+    then the status. Nothing here checks who said them. With `expected`, a head that is not that commit refuses. On a
+    repository that is not private, the words, the comment and the description pass the private list first."""
     if not word.strip():
         raise Refused("--word is empty: jalon/review is posted on the maintainer's word, quoted")
     repo = _repository()
@@ -226,6 +226,8 @@ def review(number: int, word: str) -> int:
     if pull["state"] != "OPEN":
         raise Refused(f"pull request {number} is {pull['state'].lower()}, not open: nothing is posted")
     head = pull["headRefOid"]
+    if expected is not None and head != expected:
+        raise Refused(f"pull request {number}'s head is {head}, not {expected}: nothing is posted")
     comment = (f"`jalon/review` is posted on `{head[:7]}` on the maintainer's word:\n\n> "
                + word.replace("\n", "\n> ") + "\n\nPosted by `jalon status review`.")
     if leak.is_public(repo):

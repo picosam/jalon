@@ -328,7 +328,9 @@ It reads pull request `<n>` of the checkout's repository (read with
 state,headRefOid,baseRefName`.
 
 It refuses, exit 1 and pushing nothing, a pull request that is not open;
-and, after `git fetch origin`, a head commit whose parents are not exactly
+with `--head <commit>`, the full id of the commit approved, a head that is
+not that commit, naming both; without it, it lands the head it reads; and,
+after `git fetch origin`, a head commit whose parents are not exactly
 one commit, the base branch's commit at `origin`, naming both commits: a
 branch of more than one commit, squashed first as `AGENTS.md` says; one
 built on another pull request's branch, which lands after that one; one on
@@ -496,8 +498,10 @@ on the maintainer's word, for a pull request no reviewer's clean verdict
 stands behind: one whose review was skipped, or whose read was answered and
 not read again. It reads the pull request (`gh pr view <n> --json
 state,headRefOid,title`) and refuses one that is not open, and words that are
-empty. It posts one comment on the pull request and then the status, in that
-order. The comment is the line `` `jalon/review` is posted on `<the head
+empty. With `--head <commit>`, the full id of the commit the words are for, it
+refuses, exit 1 and posting nothing, a pull request whose head is not that
+commit, naming both; without it, it posts on the head it reads. It posts one
+comment on the pull request and then the status, in that order. The comment is the line `` `jalon/review` is posted on `<the head
 commit's first seven characters>` on the maintainer's word: ``, the words
 with `> ` before each of their lines, and the line ``Posted by `jalon status
 review`.``; the status's description is `On the maintainer's word, quoted in

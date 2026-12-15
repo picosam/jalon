@@ -1168,6 +1168,25 @@ def test_status_review_on_a_private_repository_posts_both_with_no_list_on_the_ma
     assert len(posted(outside)) == 2
 
 
+@pytest.mark.parametrize("given", ["the head", "another commit"])
+def test_status_review_with_head_posts_only_on_that_commit(repo, outside, private_list, given):
+    # A push between the maintainer's word and the command moves the head: the word stays with the commit he saw.
+    seen = run("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+    head = seen if given == "the head" else commit(repo, "second.txt", "a clean line\n", "pushed after the word")
+    pull(outside, repo, head=head)
+    done = run("jalon", "status", "review", "5", "--word", WORD, "--head", seen, cwd=repo)
+    if given == "the head":
+        assert done.returncode == 0, done.stderr
+        assert posted(outside) == [
+            "pr comment 5 --repo https://github.com/owner/name --body-file -",
+            f"{STATUSES}{seen} --hostname github.com -f state=success -f context=jalon/review -f description="
+            "On the maintainer's word, quoted in a comment on the pull request; posted by jalon status review"]
+    else:
+        said = f"pull request 5's head is {head}, not {seen}: nothing is posted"
+        assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+        assert posted(outside) == []
+
+
 # commit: the two hooks, run by git itself, and the title against the default branch's vocabulary.
 
 def hooks(repo):
@@ -1847,6 +1866,27 @@ def test_land_keeps_a_branch_at_a_newer_commit_than_the_one_it_pushed(repo, outs
     assert done.stderr.splitlines()[-1] == (f"jalon: landed {head} on main; the clone is not tidied: branch 7-work is "
                                             f"at {newer}, not at pull request 7's head {head}: nothing is changed")
     assert remote_tip(repo) == [head] and branch(repo, "7-work") == newer
+
+
+@pytest.mark.parametrize("given", ["the head", "another commit"])
+def test_land_with_head_pushes_only_that_commit(repo, outside, private_list, given):
+    # A push to the branch after the maintainer's word moves the head: what lands is the commit he saw, or nothing.
+    seen = landing(outside, repo)
+    if given == "another commit":  # the branch's one commit replaced, still one commit on main
+        run("git", "commit", "-q", "--amend", "-m", "the work, changed after the word", cwd=repo)
+        assert run("git", "push", "-q", "--force", "origin", "7-work", cwd=repo).returncode == 0
+    head = landing(outside, repo)
+    github(outside, repo)
+    tip = remote_tip(repo)
+    done = run("jalon", "land", "7", "--head", seen, cwd=repo)
+    if given == "the head":
+        assert (done.returncode, done.stdout) == (0, landed(seen)), done.stderr
+        assert remote_tip(repo) == [seen]
+    else:
+        said = f"pull request 7's head is {head}, not {seen}: nothing is pushed"
+        assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+        assert remote_tip(repo) == tip and branch(repo, "7-work") == head != seen
+        assert asked(outside) == ["repo view", "pr view"]
 
 # review: one read of a pull request, run here with a stand-in codex; on a verdict its record is posted.
 

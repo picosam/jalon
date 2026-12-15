@@ -61,8 +61,9 @@ def _parser() -> argparse.ArgumentParser:
     finished = commands.add_parser("finish", help="delete a merged pull request's branch here, onto its base branch")
     finished.add_argument("number", type=int, help="the pull request")
 
-    commands.add_parser("land", help="push a pull request's head to its base branch, then finish it here"
-                        ).add_argument("number", type=int, help="the pull request")
+    landed = commands.add_parser("land", help="push a pull request's head to its base branch, then finish it here")
+    landed.add_argument("number", type=int, help="the pull request")
+    landed.add_argument("--head", help="the full id of the commit approved: any other head refuses")
 
     posted = commands.add_parser("status", help="post jalon/tests, jalon/title or jalon/review on a pull request's head")
     posts = posted.add_subparsers(dest="verb", required=True)
@@ -73,6 +74,7 @@ def _parser() -> argparse.ArgumentParser:
     word = posts.add_parser("review", help="post jalon/review on the maintainer's word, quoted in a comment")
     word.add_argument("number", type=int, help="the pull request")
     word.add_argument("--word", required=True, help="the maintainer's words, as given")
+    word.add_argument("--head", help="the full id of the commit the words are for: any other head refuses")
 
     reviewed = commands.add_parser("review", help="run one reviewer's read of a pull request here, and post its record")
     reviewed.add_argument("number", type=int, help="the pull request")
@@ -124,13 +126,13 @@ def main(argv: list[str] | None = None) -> int:
             case "finish", _:
                 print(finish.finish(args.number))
             case "land", _:
-                return land.land(args.number)
+                return land.land(args.number, args.head)
             case "status", "tests":
                 return status.tests(args.number)
             case "status", "title":
                 return status.title(args.number)
             case "status", "review":
-                return status.review(args.number, args.word)
+                return status.review(args.number, args.word, args.head)
             case "onboard", _:
                 onboard.onboard(args.since, args.draft)
             case "review", _:
