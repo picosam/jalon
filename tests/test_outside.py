@@ -14,6 +14,7 @@ import re
 import select
 import shutil
 import subprocess
+import sys
 import time
 import tomllib
 import zipfile
@@ -910,6 +911,45 @@ def test_status_tests_runs_the_default_branchs_commands_not_the_pull_requests(re
     done = run("jalon", "status", "tests", "5", cwd=repo)
     assert done.returncode == 0, done.stderr
     assert (repo / "ran-by-the-default-branch").exists() and not (repo / "ran-by-the-pull-request").exists()
+
+
+def test_status_tests_runs_each_command_with_the_machines_python3_before_jalons_own(repo, outside, private_list,
+                                                                                  tmp_path):
+    # jalon runs from a virtual environment whose folder is first on PATH, as uv run and uvx put it: a declared
+    # command finds the machine's python3, and that folder last, the other entries in their order.
+    assert sys.prefix != sys.base_prefix  # the stand-in jalon runs this interpreter, a virtual environment's
+    own, bin, machine = os.path.dirname(sys.executable), str(tmp_path / "bin"), tmp_path / "machine"
+    machine.mkdir()
+    (machine / "python3").write_text("#!/bin/sh\n")
+    (machine / "python3").chmod(0o755)
+    rest = [entry for entry in os.environ["PATH"].split(os.pathsep) if entry not in (bin, own)]
+    given = os.pathsep.join([bin, own, str(machine), *rest])
+    assert shutil.which("python3", path=given) == os.path.join(own, "python3")  # what the command met before
+    pull(outside, repo, declared="[tests]\nplace = \"here\"\ncommands = ['command -v python3 > found; "
+                                 "printf %s \"$PATH\" > path']\n")
+    done = run("jalon", "status", "tests", "5", cwd=repo, env={"PATH": given})
+    assert done.returncode == 0, done.stderr
+    assert (repo / "found").read_text() == f"{machine / 'python3'}\n"
+    assert (repo / "path").read_text() == os.pathsep.join([bin, str(machine), *rest, own])
+
+
+def test_status_tests_reads_a_relative_path_entry_from_the_top_of_the_checkout(repo, outside, private_list, tmp_path):
+    # An entry of PATH that is not absolute names a folder from where the declared command runs, the top of the
+    # checkout, not from where jalon was started: one that names jalon's own folder from there goes last too.
+    assert sys.prefix != sys.base_prefix  # the stand-in jalon runs this interpreter, a virtual environment's
+    own, bin, machine = os.path.dirname(sys.executable), str(tmp_path / "bin"), tmp_path / "machine"
+    machine.mkdir()
+    (machine / "python3").write_text("#!/bin/sh\n")
+    (machine / "python3").chmod(0o755)
+    (repo / "below").mkdir()
+    rest = [entry for entry in os.environ["PATH"].split(os.pathsep) if entry not in (bin, own)]
+    given = os.pathsep.join([bin, os.path.relpath(own, repo), str(machine), *rest])
+    pull(outside, repo, declared="[tests]\nplace = \"here\"\ncommands = ['command -v python3 > found; "
+                                 "printf %s \"$PATH\" > path']\n")
+    done = run("jalon", "status", "tests", "5", cwd=repo / "below", env={"PATH": given})
+    assert done.returncode == 0, done.stderr
+    assert (repo / "found").read_text() == f"{machine / 'python3'}\n"
+    assert (repo / "path").read_text() == os.pathsep.join([bin, str(machine), *rest, own])
 
 
 def test_status_title_posts_success_for_a_title_the_list_passes(repo, outside, private_list):

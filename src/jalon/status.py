@@ -86,13 +86,25 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _path(top: str) -> str:
+    """`PATH` for a declared command: where jalon runs from a virtual environment, whose folder `uv run` and `uvx`
+    put first, that folder goes last, so `python3` and the other tools it holds are the machine's where it has them.
+    An entry that is not absolute is read from `top`, where the command runs."""
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    if sys.prefix == sys.base_prefix:
+        return os.pathsep.join(entries)
+    own = os.path.dirname(sys.executable)
+    kept = [entry for entry in entries if os.path.realpath(os.path.join(top, entry)) != os.path.realpath(own)]
+    return os.pathsep.join(kept + [own] * (len(kept) < len(entries)))
+
+
 def _run(command: str, top: str) -> tuple[int, str]:
     """One command, with `sh -c` at the top of the checkout: what it prints on either stream goes on to standard
     output as it comes, a line not yet ended included, and its last line that is not blank is kept as printed."""
     kept = b""
     sys.stdout.flush()
-    with subprocess.Popen(["sh", "-c", command], cwd=top, env={**os.environ, "PWD": top}, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT) as process:
+    with subprocess.Popen(["sh", "-c", command], cwd=top, env={**os.environ, "PWD": top, "PATH": _path(top)},
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         while chunk := process.stdout.read1():
             sys.stdout.buffer.write(chunk)
             sys.stdout.buffer.flush()

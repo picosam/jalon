@@ -449,9 +449,13 @@ checkout is at its head commit, `git status --porcelain` prints nothing,
 the clone holds `origin`'s copy of the base branch,
 `refs/remotes/origin/<base>`. It posts nothing either when the checkout's
 `HEAD` is no longer that commit once the commands have run. The commands run
-with the rights of whoever runs it, and with its `PATH`: a declared command
-that names `jalon` meets the `jalon` that runs `jalon status tests`, where
-that one was started by `uv run` or `uvx`, which put it first on `PATH`.
+with the rights of whoever runs it, and with its environment, `PWD` set to the
+top of the checkout and one change to `PATH`: where jalon runs from a virtual
+environment, as `uv run` and `uvx` start it, the folder of its interpreter,
+which they put first on `PATH`, goes last, so that `python3` and any other
+tool that folder holds is the machine's where the machine has one. A declared
+command that names `jalon` meets the `jalon` that runs `jalon status tests`
+where no other `jalon` is on the machine's `PATH`.
 
 Once the status is posted, it states the run on the pull request in one
 comment (`gh pr comment <n> --body-file -`) and prints the comment's address.
