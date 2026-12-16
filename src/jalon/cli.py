@@ -76,7 +76,7 @@ def _parser() -> argparse.ArgumentParser:
     word.add_argument("--word", required=True, help="the maintainer's words, as given")
     word.add_argument("--head", help="the full id of the commit the words are for: any other head refuses")
 
-    reviewed = commands.add_parser("review", help="run one reviewer's read of a pull request here, and post its record")
+    reviewed = commands.add_parser("review", help="run one review of a pull request here, and post its record")
     reviewed.add_argument("number", type=int, help="the pull request")
     reviewed.add_argument("--model", required=True, help="the reviewer's model, as codex exec -m takes it")
     reviewed.add_argument("--effort", required=True, help="the reviewer's reasoning effort")

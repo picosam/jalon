@@ -22,7 +22,7 @@ It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 | `jalon open` | Opens one ready pull request from the branch `HEAD` is on, against the default branch, with a body that opens with the line closing its issue; on a repository that is not private the title and the body pass the private list first. It refuses a branch `origin` does not hold at `HEAD`'s commit, pushes nothing and posts no status. |
 | `jalon land` | Pushes an open pull request's head commit to its base branch through `jalon push`, after refusing a head that is not one commit on the base branch's commit at `origin`, then runs `jalon finish` at once, without waiting for GitHub. It reads no status and posts none. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone, or, run by `jalon land`, the branch of one it has just pushed, and brings the clone onto the base branch at the remote's commit, after refusing a branch that is not the pull request's head; changes nothing on GitHub. |
-| `jalon review` | Runs one reviewer's read of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, keeps the round's record and posts it as one comment on the pull request; posts no status. |
+| `jalon review` | Runs one review of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, keeps the round's record and posts it as one comment on the pull request; posts no status. |
 | `jalon onboard` | Measures the checkout's repository read-only and prints its figures and what it lacks before it can take jalon on: its settings on GitHub, the clone's hooks, how its changes land month by month and over one period, and one proposal. It fetches nothing and writes nothing, here or on GitHub. |
 
 ## The private list
@@ -495,8 +495,8 @@ checked until `jalon status title` runs again.
 
 `jalon status review <n> --word "<words>"` posts `jalon/review` as `success`
 on the maintainer's word, for a pull request no reviewer's clean verdict
-stands behind: one whose review was skipped, or whose read was answered and
-not read again. It reads the pull request (`gh pr view <n> --json
+stands behind: one whose review was skipped, or whose review was answered
+and not reviewed again. It reads the pull request (`gh pr view <n> --json
 state,headRefOid,title`) and refuses one that is not open, and words that are
 empty. With `--head <commit>`, the full id of the commit the words are for, it
 refuses, exit 1 and posting nothing, a pull request whose head is not that
@@ -519,10 +519,10 @@ Its limits:
   whoever runs it gives them;
 - a status once posted is not withdrawn by any command of jalon's.
 
-## Reading a pull request
+## Reviewing a pull request
 
-`jalon review <n> --model <model> --effort <effort>` runs one reviewer's read
-of pull request `<n>` of the checkout's repository (read with `GH_REPO` left
+`jalon review <n> --model <model> --effort <effort>` runs one review of
+pull request `<n>` of the checkout's repository (read with `GH_REPO` left
 out), on this machine, and on a verdict posts the round's record as one comment
 on the pull request. It posts no status. Whoever runs it names the reviewer's
 model and effort.
@@ -572,7 +572,7 @@ CLI 0.171.0-alpha.13.2, a run that the reviewer's own service cuts ends that
 way, in `turn.failed` with the service's message, exit 1 and an empty report.
 
 On a verdict the folder also keeps `record.md`, the round's record, written
-to be one comment on the pull request: the line ``One read of this pull
+to be one comment on the pull request: the line ``One review of this pull
 request at `<head commit>`, by `<model>` at `<effort>`, run by `jalon
 review`. The reviewer's report, as written:``, the report byte for byte, and
 a fenced `json` block of one line, an object of what the command measured.
@@ -597,10 +597,10 @@ status review`. The steps this repository follows are in `AGENTS.md`.
 Its limits:
 
 - the Codex CLI must be on `PATH`; it was measured with 0.171.0-alpha.13.2;
-- the template is the one of the `jalon` that runs the read: run from the
+- the template is the one of the `jalon` that runs the review: run from the
   checkout at the pull request's head, a pull request that edits the template
-  is read with its own words. jalon's own repository runs its statuses and
-  reads from the default branch's commit, as its `AGENTS.md` says;
+  is reviewed with its own words. jalon's own repository runs its statuses
+  and reviews from the default branch's commit, as its `AGENTS.md` says;
 - the clone is made by git from the repository's address: a repository that
   needs credentials is cloned only where git has them;
 - the rules are read from `AGENTS.md`, whatever the repository calls its own;

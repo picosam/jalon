@@ -1,4 +1,4 @@
-"""The reviewer's words: one template, filled only with what the read names."""
+"""The reviewer's words: one template, filled only with what the review names."""
 
 import pytest
 

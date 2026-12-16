@@ -1888,7 +1888,7 @@ def test_land_with_head_pushes_only_that_commit(repo, outside, private_list, giv
         assert remote_tip(repo) == tip and branch(repo, "7-work") == head != seen
         assert asked(outside) == ["repo view", "pr view"]
 
-# review: one read of a pull request, run here with a stand-in codex; on a verdict its record is posted.
+# review: one review of a pull request, run here with a stand-in codex; on a verdict its record is posted.
 
 WARNING = {"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "a configuration warning"}}
 FINISHED = [{"type": "thread.started", "thread_id": "t"}, WARNING, {"type": "turn.started"},
@@ -1968,7 +1968,7 @@ def test_review_runs_one_read_in_a_clone_at_the_head_prints_its_verdict_and_post
     assert (folder / "events.jsonl").read_text() == events(FINISHED)
     # The round's record, whole: the wall time, a whole number, is the one part a run does not fix.
     assert re.sub(r'"wall_seconds": \d+,', '"wall_seconds": N,', (folder / "record.md").read_bytes().decode()) == (
-        f"One read of this pull request at `{tip}`, by `a-model` at `high`, run by `jalon review`. The reviewer's "
+        f"One review of this pull request at `{tip}`, by `a-model` at `high`, run by `jalon review`. The reviewer's "
         f"report, as written:\n\n{report}\n\n```json\n"
         f'{{"jalon": "review", "pull_request": 23, "head": "{tip}", "reviewer": "codex", "model": "a-model", '
         '"effort": "high", "verdict": "clean to advance", "wall_seconds": N, '
@@ -1996,7 +1996,7 @@ def test_review_does_not_post_a_record_the_list_refuses(repo, outside, reviewer,
     assert refusal.startswith(f"jalon: refused: the record is not posted, and stays in {folder}:\n")
     assert "private-name" in refusal
     record = (folder / "record.md").read_text()
-    assert record.startswith("One read of this pull request at ") and f"as written:\n\n{report}\n\n```json\n" in record
+    assert record.startswith("One review of this pull request at ") and f"as written:\n\n{report}\n\n```json\n" in record
 
 
 def test_review_on_a_private_repository_posts_the_record_with_no_list_on_the_machine(repo, outside, reviewer, opened,
@@ -2041,7 +2041,7 @@ def test_review_refuses_before_any_folder_or_reviewer(repo, outside, reviewer, o
                                                   {"number": 8, "url": f"{address}/issues/8"}]
         answer(outside, "pr-view", json.dumps({"title": "change: the work", "body": "", "headRefOid": tip,
                                                "closingIssuesReferences": closes}))
-        said = f'pull request 23 closes {len(closes)} issues on GitHub: a read judges the "Done when" lines of one'
+        said = f'pull request 23 closes {len(closes)} issues on GitHub: a review judges the "Done when" lines of one'
     done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo, env=env)
     assert done.returncode == 1 and done.stderr == f"jalon: refused: {said}\n"
     assert not (reviewer / "args").exists() and list((tmp_path / "tmp").iterdir()) == []

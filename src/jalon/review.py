@@ -1,4 +1,4 @@
-"""review: one reviewer's read of a pull request, run here; its report is kept and printed, and its record posted.
+"""review: one review of a pull request, run here; its report is kept and printed, and its record posted.
 
 The pull request, the one issue it closes and that issue's parent are read live through `gh`. The repository is
 cloned from its address at the pull request's head into a new folder, and `codex exec` runs in that clone with the
@@ -70,7 +70,7 @@ def _issue(url: str) -> dict:
 
 
 def review(number: int, model: str, effort: str) -> int:
-    """Run one read of pull request `number` here; returns 0 once a verdict's record is posted, 1 on no verdict."""
+    """Run one review of pull request `number` here; returns 0 once a verdict's record is posted, 1 on no verdict."""
     if (codex := shutil.which("codex")) is None:
         raise Refused("codex is not on PATH")
     repo = _repository()
@@ -78,7 +78,7 @@ def review(number: int, model: str, effort: str) -> int:
                           "title,body,headRefOid,closingIssuesReferences,comments", env=_here()))
     closes = pull["closingIssuesReferences"]
     if len(closes) != 1:
-        raise Refused(f"pull request {number} closes {len(closes)} issues on GitHub: a read judges the "
+        raise Refused(f"pull request {number} closes {len(closes)} issues on GitHub: a review judges the "
                       '"Done when" lines of one')
     issue = _issue(closes[0]["url"])
     beside = {f"ISSUE-{closes[0]['number']}.md": issue}
@@ -120,7 +120,7 @@ def review(number: int, model: str, effort: str) -> int:
                  "model": model, "effort": effort, "verdict": last.removeprefix("VERDICT: "), "wall_seconds": round(wall),
                  "tokens": {key: usage.get(f"{key}_tokens") for key in ("input", "cached_input", "output")}}
         (folder / "record.md").write_text(
-            f"One read of this pull request at `{pull['headRefOid']}`, by `{model}` at `{effort}`, run by "
+            f"One review of this pull request at `{pull['headRefOid']}`, by `{model}` at `{effort}`, run by "
             f"`jalon review`. The reviewer's report, as written:\n\n{text}\n\n```json\n{json.dumps(block)}\n```\n",
             encoding="utf-8", newline="")
         print(f"jalon: {last} from {model} at {effort} in {wall:.0f} s; tokens: {usage.get('input_tokens')} input, "
