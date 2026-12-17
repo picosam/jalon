@@ -922,7 +922,8 @@ def test_status_tests_runs_each_command_with_the_machines_python3_before_jalons_
     machine.mkdir()
     (machine / "python3").write_text("#!/bin/sh\n")
     (machine / "python3").chmod(0o755)
-    rest = [entry for entry in os.environ["PATH"].split(os.pathsep) if entry not in (bin, own)]
+    rest = [entry for entry in os.environ["PATH"].split(os.pathsep)  # own, under any name: a linked .venv has two
+            if entry != bin and os.path.realpath(entry) != os.path.realpath(own)]
     given = os.pathsep.join([bin, own, str(machine), *rest])
     assert shutil.which("python3", path=given) == os.path.join(own, "python3")  # what the command met before
     pull(outside, repo, declared="[tests]\nplace = \"here\"\ncommands = ['command -v python3 > found; "
@@ -942,7 +943,8 @@ def test_status_tests_reads_a_relative_path_entry_from_the_top_of_the_checkout(r
     (machine / "python3").write_text("#!/bin/sh\n")
     (machine / "python3").chmod(0o755)
     (repo / "below").mkdir()
-    rest = [entry for entry in os.environ["PATH"].split(os.pathsep) if entry not in (bin, own)]
+    rest = [entry for entry in os.environ["PATH"].split(os.pathsep)  # own, under any name: a linked .venv has two
+            if entry != bin and os.path.realpath(entry) != os.path.realpath(own)]
     given = os.pathsep.join([bin, os.path.relpath(own, repo), str(machine), *rest])
     pull(outside, repo, declared="[tests]\nplace = \"here\"\ncommands = ['command -v python3 > found; "
                                  "printf %s \"$PATH\" > path']\n")
