@@ -35,4 +35,4 @@ def open(number: int, title: str, body_file: Path) -> str:
     if leak.is_public(repo):
         leak.check_text(title + "\n\n" + body)
     return _gh("pr", "create", "--repo", repo, "--base", default, "--head", branch, "--title", title,
-               "--body-file", "-", input=body, env=_here()).strip()
+               "--body-file", "-", input=body, env=_here(), once=True).strip()

@@ -94,6 +94,6 @@ def start(number: int) -> str:
         leak._git(".", "switch", "--quiet", branch)  # refuses a tag of that name, where checkout detaches
     else:
         _gh("issue", "develop", str(number), "--repo", repo, "--base", default, "--name", branch, "--checkout",
-            env=_here())
-    _gh("issue", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here())
+            env=_here(), once=True)
+    _gh("issue", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here(), once=True)
     return branch

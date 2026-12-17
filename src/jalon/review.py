@@ -135,7 +135,8 @@ def review(number: int, model: str, effort: str) -> int:
                 leak.check_text((folder / "record.md").read_text(encoding="utf-8", newline=""))
             except Refused as refusal:
                 raise Refused(f"the record is not posted, and stays in {folder}:\n{refusal}") from None
-        _gh("pr", "comment", str(number), "--repo", repo, "--body-file", str(folder / "record.md"), env=_here())
+        _gh("pr", "comment", str(number), "--repo", repo, "--body-file", str(folder / "record.md"), env=_here(),
+            once=True)
         return 0
     failed = [(event.get("error") or {}).get("message") for event in events if event.get("type") == "turn.failed"]
     why = failed[-1] if failed else f"codex exited {run.returncode}" + ("" if usage else ", with no turn completed") \

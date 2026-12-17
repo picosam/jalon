@@ -73,12 +73,14 @@ def _declaration(repo: str) -> str | None:
 
 
 def _post(repo: str, sha: str, context: str, state: str, description: str) -> None:
-    """Visibility is read now, not when the command started: a run can take minutes."""
+    """Visibility is read now, not when the command started: a run can take minutes. The status is sent once:
+    sent again after a first run that arrived, it could land after a newer status for the same commit and
+    context, and GitHub reads the latest."""
     if leak.is_public(repo):
         leak.check_text(description)
     host, path = _api(repo)
     _gh("api", f"{path}/statuses/{sha}", "--hostname", host, "-f", f"state={state}", "-f", f"context={context}",
-        "-f", f"description={description}", env=_here())
+        "-f", f"description={description}", env=_here(), once=True)
     print(f"{context}: {state} on {sha[:7]}: {description}")
 
 
@@ -179,7 +181,8 @@ def tests(number: int) -> int:
         except Refused as refusal:
             print(f"jalon: the comment of what each command printed is not posted: {refusal}", file=sys.stderr)
             return 1
-    print(_gh("pr", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here()).strip())
+    print(_gh("pr", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here(),
+              once=True).strip())
     return 1 if code else 0
 
 
@@ -234,6 +237,6 @@ def review(number: int, word: str, expected: str | None = None) -> int:
         leak.check_text(word)  # as given: the quote mark before each line of the comment can break a match
         leak.check_text(comment)
         leak.check_text(REVIEWED)  # before the comment: a refused description would leave a comment with no status
-    _gh("pr", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here())
+    _gh("pr", "comment", str(number), "--repo", repo, "--body-file", "-", input=comment, env=_here(), once=True)
     _post(repo, head, "jalon/review", "success", REVIEWED)
     return 0

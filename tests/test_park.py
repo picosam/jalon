@@ -1,6 +1,7 @@
 """park, from inside: the bar, the filing call, the decision record."""
 
 import json
+import re
 import subprocess
 import threading
 import time
@@ -28,7 +29,7 @@ def gh(monkeypatch):
     environments of the reads of a decision (`envs`) and the issues it answers
     for (`views`, by number). This checkout's repository is owner/name. Closing an issue runs `on_close` if
     one is set, then closes it as completed at `closed_at`."""
-    def fake(*args, input=None, env=None):
+    def fake(*args, input=None, env=None, once=False):
         fake.calls.append(list(args))
         fake.inputs.append(input)
         if args[:2] in (("issue", "view"), ("repo", "view")):
@@ -486,3 +487,57 @@ def test_a_declaration_after_or_inside_code_is_not_one(gh, body, evidence):
 def test_a_size_needs_a_real_number():
     line = "New code: a parser, about 1,,, lines; looked at x: no; do less: none."
     assert any("New code" in gap for gap in park.gaps(BODY.replace("New code: none.", line)))
+
+
+RESET = 'Post "https://api.github.com/graphql": read tcp 10.0.0.2:50000->140.82.112.6:443: read: connection reset by peer'
+
+
+@pytest.fixture
+def waits(outside, monkeypatch):
+    """The stand-in gh on PATH, and the waits _gh asks for, recorded instead of slept."""
+    waited = []
+    monkeypatch.setattr(time, "sleep", waited.append)
+    return waited
+
+
+@pytest.mark.parametrize("words", [  # Go's and gh's own wordings, read from their source
+    RESET, 'Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout',
+    'Post "https://api.github.com/graphql": net/http: TLS handshake timeout',
+    'Post "https://api.github.com/graphql": read tcp 10.0.0.2:50000->140.82.112.6:443: read: operation timed out',
+    "error connecting to api.github.com",  # the first of gh's two lines for a failed name lookup
+], ids=["reset", "dial-timeout", "tls-timeout", "read-timed-out", "name-lookup"])
+def test_gh_runs_again_after_a_dropped_connection_and_returns_the_success(outside, waits, capsys, words):
+    (outside / "pr-view.fails").write_text(words + "\n")
+    (outside / "pr-view.out").write_text('{"state": "OPEN"}\n')
+    assert park._gh("pr", "view", "9", "--json", "state") == '{"state": "OPEN"}\n'
+    assert len((outside / "calls").read_text().splitlines()) == 2 and waits == [2]
+    assert capsys.readouterr().err == f"jalon: gh pr view: run 1 of 3 lost its connection, run 2 in 2 s: {words}\n"
+
+
+def test_gh_refuses_after_three_resets_with_the_last_words(outside, waits, capsys):
+    (outside / "pr-view.fails").write_text("".join(f"{RESET} {run}\n" for run in (1, 2, 3, 4)))
+    with pytest.raises(Refused) as refused:
+        park._gh("pr", "view", "9", "--json", "state")
+    assert str(refused.value) == f"gh pr view: {RESET} 3"
+    assert len((outside / "calls").read_text().splitlines()) == 3 and waits == [2, 4]
+    assert len(capsys.readouterr().err.splitlines()) == 2
+
+
+@pytest.mark.parametrize("words", ["gh: Not Found (HTTP 404)", "HTTP 502: read: connection reset by peer (https://x)",
+                                   "GraphQL: the request timed out (repository.pullRequest)",
+                                   "gh: The request timed out.",  # gh api graphql's words for GitHub's own error
+                                   "unknown flag: --jason"],
+                         ids=["http-404", "http-status-and-a-reset", "graphql-error-and-a-timeout",
+                              "graphql-error-with-no-prefix", "no-network-words"])
+def test_gh_runs_once_where_github_answered_or_the_network_is_not_named(outside, waits, words):
+    (outside / "pr-view.fails").write_text(f"{words}\n{words}\n")
+    with pytest.raises(Refused, match=f"^gh pr view: {re.escape(words)}$"):
+        park._gh("pr", "view", "9")
+    assert len((outside / "calls").read_text().splitlines()) == 1 and waits == []
+
+
+def test_gh_runs_a_call_marked_once_once_whatever_its_failure(outside, waits):
+    (outside / "pr-comment.fails").write_text(f"{RESET}\n{RESET}\n")
+    with pytest.raises(Refused, match="connection reset by peer"):
+        park._gh("pr", "comment", "9", "--body-file", "-", input="a comment", once=True)
+    assert len((outside / "calls").read_text().splitlines()) == 1 and waits == []

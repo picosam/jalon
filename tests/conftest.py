@@ -69,6 +69,11 @@ key="$1-$2"
 [ -f "$GH_STANDIN/$1-$2-$3.out" ] && key="$1-$2-$3"  # an answer for one number, where one is set
 [ -f "$GH_STANDIN/$key--json-$fields.out" ] && key="$key--json-$fields"  # an answer for one list of fields
 case "$*" in *"--json url"*) key=repo-url;; *"--json defaultBranchRef"*) key=repo-default;; *"/contents/"*) key=api-contents;; *"/statuses/"*) key=api-statuses;; esac
+if [ -s "$GH_STANDIN/$key.fails" ]; then  # runs that fail first, one line of standard error each
+  head -n 1 "$GH_STANDIN/$key.fails" >&2
+  tail -n +2 "$GH_STANDIN/$key.fails" > "$GH_STANDIN/$key.left" && mv "$GH_STANDIN/$key.left" "$GH_STANDIN/$key.fails"
+  exit 1
+fi
 code=0
 [ -f "$GH_STANDIN/$key.exit" ] && code=$(cat "$GH_STANDIN/$key.exit")
 [ -f "$GH_STANDIN/$key.out" ] && cat "$GH_STANDIN/$key.out"
@@ -116,7 +121,8 @@ def outside(tmp_path, monkeypatch):
     `<word>-<word>.out` and `.exit` there to set an answer, `<word>-<word>--json-<fields>.out` for one list of
     fields (`repo-url` for the read of the checkout's repository, `repo-default` for its default branch,
     `api-contents` for a file GitHub holds,
-    `api-statuses` for a status posted); read `calls`. Like the installed
+    `api-statuses` for a status posted), and `<key>.fails` for runs that fail first, one line of standard
+    error each; read `calls`. Like the installed
     script, the command does not look for modules in the folder it runs in
     (-P); it finds its own source first and hands PYTHONPATH on untouched."""
     bin = tmp_path / "bin"

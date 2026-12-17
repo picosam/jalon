@@ -13,6 +13,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 from . import leak
@@ -32,14 +34,35 @@ NEW_CODE = re.compile(r"New code: (none\b.*|\S.*?\babout (\d{1,3}(,\d{3})+|\d+) 
                       r"\bdo less\b\W*\w.*)")
 
 
-def _gh(*args: str, input: str | None = None, env: dict[str, str] | None = None) -> str:
-    try:
-        run = subprocess.run(["gh", *args], input=input, capture_output=True, text=True, env=env)
-    except FileNotFoundError:
-        raise Refused("gh is not installed") from None
-    if run.returncode != 0:
-        raise Refused(f"gh {' '.join(args[:2])}: {run.stderr.strip() or run.stdout.strip()}")
-    return run.stdout
+# gh's words for a connection lost before GitHub answered, as gh and Go word them: a reset, a timeout
+# (Go's "i/o timeout" and "TLS handshake timeout", the system's "connection timed out" and "operation timed
+# out") and a failed name lookup. "timed out" alone is not one: GitHub words an error of its own so, and
+# `gh api graphql` prints it with no prefix.
+DROPPED = re.compile(r"connection reset by peer|i/o timeout|TLS handshake timeout|(connection|operation) timed out|"
+                     r"error connecting to ")
+# GitHub's answer, which a new run would only repeat: an HTTP status or a GraphQL error.
+ANSWERED = re.compile(r"\bHTTP \d{3}\b|\bGraphQL: ")
+RUNS = 3
+
+
+def _gh(*args: str, input: str | None = None, env: dict[str, str] | None = None, once: bool = False) -> str:
+    """gh's output. A run that fails on a dropped connection, naming no answer from GitHub, is run again after
+    a short wait, up to RUNS runs in all. `once` marks a write that is not safe to send again where the first
+    run may have reached GitHub: it is run once, whatever its failure."""
+    for attempt in range(1, RUNS + 1):
+        try:
+            run = subprocess.run(["gh", *args], input=input, capture_output=True, text=True, env=env)
+        except FileNotFoundError:
+            raise Refused("gh is not installed") from None
+        if run.returncode == 0:
+            return run.stdout
+        words = run.stderr.strip() or run.stdout.strip()
+        if once or attempt == RUNS or ANSWERED.search(words) or not DROPPED.search(words):
+            break
+        print(f"jalon: gh {' '.join(args[:2])}: run {attempt} of {RUNS} lost its connection, run {attempt + 1} in "
+              f"{2 ** attempt} s: {' '.join(words.split())}", file=sys.stderr)
+        time.sleep(2 ** attempt)
+    raise Refused(f"gh {' '.join(args[:2])}: {words}")
 
 
 def _sections(text: str) -> list[tuple[str, list[tuple[str, bool]]]]:
@@ -122,7 +145,7 @@ def file(title: str, body_file: Path, depth: str, *, decision: bool = False, par
     for flag, value in (("--assignee", assignee), ("--blocked-by", blocked_by), ("--parent", parent), ("--repo", repo)):
         if value:
             command += [flag, value]
-    return _gh(*command, input=body).strip()
+    return _gh(*command, input=body, once=True).strip()
 
 
 def _items(lines: list[tuple[str, bool]]) -> list[str]:

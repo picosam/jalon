@@ -963,6 +963,15 @@ def test_status_title_posts_success_for_a_title_the_list_passes(repo, outside, p
         "-f description=The title passes the private list; posted by jalon status title"]
 
 
+def test_status_title_posts_its_status_once_where_the_connection_drops(repo, outside, private_list):
+    """A status sent again could land after a newer one for the same commit and context, and replace it."""
+    pull(outside, repo)
+    (outside / "api-statuses.fails").write_text("read tcp 10.0.0.2:50000->140.82.112.6:443: read: connection reset by peer\n")
+    done = run("jalon", "status", "title", "5", cwd=repo)
+    assert done.returncode != 0 and "connection reset by peer" in done.stderr and "run 2" not in done.stderr
+    assert len(calls(outside, STATUSES)) == 1
+
+
 def test_status_title_posts_failure_for_a_title_with_a_listed_name(repo, outside, private_list):
     head = pull(outside, repo, title=f"Ask {NAME} first")
     done = run("jalon", "status", "title", "5", cwd=repo)

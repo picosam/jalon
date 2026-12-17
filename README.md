@@ -7,6 +7,15 @@ and git, and one skill.
 It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 `jalon review` also needs the Codex CLI.
 
+A `gh` call that fails on a dropped connection (a reset, a timeout, a failed
+name lookup) and names no HTTP status or GraphQL error is run again, after 2
+then 4 seconds, up to three runs in all, with one line on standard error for
+each new run; the last failure is refused as before. A call that files an
+issue, posts a comment, opens a pull request or makes a linked branch is run
+once: the first run may have reached GitHub, and a second could add the same
+thing twice. A call that posts a status is run once too: sent again, it
+could land after a newer status for the same commit and context.
+
 ## What is here so far
 
 | Piece | What it does |
