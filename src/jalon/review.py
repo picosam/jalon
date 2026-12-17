@@ -48,6 +48,10 @@ What matters for the verdict is the "Done when" lines and the rules. A finding b
 of issue $issue is missed or a rule is broken. Anything else is a note: say it once, briefly; it does not change the \
 verdict, and a clean verdict may carry notes.
 
+For each finding, list every place in the change where the same defect occurs, each by file and line, not only the \
+first ones you meet, and say how you searched for them: the command you ran or the passages you read. Where you could \
+not search the whole change for a finding, say so in that finding.
+
 Report in Markdown: each "Done when" line with its result and evidence; your findings, blocking ones first, each with \
 the file and line, what goes wrong and how you established it; what you did not check. Cite a file by its path in \
 the repository, never by a path on this machine. Say plainly where you are unsure, and do not pad the list. End with \
