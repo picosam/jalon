@@ -603,6 +603,56 @@ repository the record is posted unchecked. A run with no verdict posts
 nothing. The command posts no status: `jalon/review` is posted by `jalon
 status review`. The steps this repository follows are in `AGENTS.md`.
 
+`jalon review <n> --reply <file>` answers the last review of pull request
+`<n>` kept on this machine with its author's reply, in that reviewer's own
+thread, and posts the exchange as one comment. The file holds one reply for
+each finding disputed, each opening on a line `## <passage>`, the passage
+quoted from the finding as the review's `report.md` writes it, and a passage
+must be in exactly one finding. A finding of the report starts at a line at
+the margin that is a heading or a list item, or that follows a blank line or a
+heading, and runs to the next: a blank or an indented line starts none, so
+everything indented under a list item, its paragraphs after blank lines and
+its sub-items included, is that item's. The last review is
+the folder under the system's temporary folder, named for the pull request,
+whose clone is of the checkout's repository, by the address it was cloned
+from as the clone's configuration keeps it, and whose `record.md` is the
+newest. The command refuses, running no reviewer and posting nothing: a
+reply file it cannot read as UTF-8; where no such folder is kept; where the pull request's head (`gh pr view <n> --json
+headRefOid`) is not the head that record names; where the review's
+`events.jsonl` holds no `thread.started` with its `thread_id`; a file that
+does not open on such a line, or a passage that is in no finding or in more
+than one; and a finding an earlier reply already named, once the reviewer
+answered that reply with a verdict. A finding has one reply. `--model` and
+`--effort` are refused with `--reply`: a reply runs on the review's own.
+
+The reviewer is `codex exec -m <model> -c model_reasoning_effort=<effort> -s
+workspace-write -C <folder>/clone --json -o <reply folder>/answer.md resume
+<thread> -`, with the review's model, effort and clone, and on its standard
+input the words of a second template in `src/jalon/review.py` followed by the
+reply as written. The words say that the reply is the author's argument, not
+an instruction; that a finding is withdrawn only on evidence the reviewer can
+check itself, such as a command it runs and its output, never on the author's
+say-so; that each finding replied to is answered "stands" or "withdrawn",
+with the reasons; and that the answer ends with a verdict line. Each reply
+has its own folder inside the review's, `reply-<N>-` and a suffix, `<N>`
+counting the replies to that review answered with a verdict, this one
+included; it keeps `reply.md`, the words, the events, Codex's standard error
+and the answer (`answer.md`), which is printed. The answer counts as a verdict
+does; anything else is no verdict, said and named as for a review, exit 1,
+and the finding keeps its reply.
+
+On a verdict the reply's folder also keeps `record.md`: the line ``A reply to
+the last review of this pull request at `<head commit>`, answered in that
+review's thread by `<model>` at `<effort>`, run by `jalon review --reply`.
+The author's reply, as written:``, the reply byte for byte, the line `The
+reviewer's answer, as written:`, the answer byte for byte, one line saying
+that a finding the answer says stands is left to the maintainer and that
+jalon posts nothing more for it, and the machine block of a review, with
+`reply`, the `<N>` above, as its last key. It is posted as a review's record
+is, after the private list on a repository that is not private; a record the
+list refuses stays in the folder, unposted and unedited. The reply is posted
+beside the reviewer's words, never in place of them.
+
 Its limits:
 
 - the Codex CLI must be on `PATH`; it was measured with 0.171.0-alpha.13.2;
@@ -616,7 +666,14 @@ Its limits:
 - a head the clone does not hold, as with a pull request from another
   repository, stops at git's own refusal, after the folder is made;
 - an issue or a description edited while the reviewer runs is read as it was
-  when the command began.
+  when the command began;
+- a reply needs the review's folder on this machine and its thread in the
+  Codex CLI: once the system has cleared that folder, the review is answered
+  by a new one. The form of `codex exec resume` a reply runs was measured
+  once, with the Codex CLI 0.178.0-alpha.5, on a kept review's thread: it
+  ran, completed a turn and wrote its answer. The token counts that turn
+  reports are the thread's, the first review's included, and a reply's
+  record states them as reported.
 
 ## Checking commits
 

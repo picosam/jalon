@@ -76,10 +76,15 @@ def _parser() -> argparse.ArgumentParser:
     word.add_argument("--word", required=True, help="the maintainer's words, as given")
     word.add_argument("--head", help="the full id of the commit the words are for: any other head refuses")
 
-    reviewed = commands.add_parser("review", help="run one review of a pull request here, and post its record")
+    reviewed = commands.add_parser("review", help="run one review of a pull request here, or answer its last with a "
+                                   "reply, and post the record")
     reviewed.add_argument("number", type=int, help="the pull request")
-    reviewed.add_argument("--model", required=True, help="the reviewer's model, as codex exec -m takes it")
-    reviewed.add_argument("--effort", required=True, help="the reviewer's reasoning effort")
+    reviewed.add_argument("--model", help="the reviewer's model, as codex exec -m takes it: required without --reply")
+    reviewed.add_argument("--effort", help="the reviewer's reasoning effort: required without --reply")
+    reviewed.add_argument("--reply", type=Path, help="a file of the author's replies, each opening on a line "
+                          "`## <passage>` quoted from the finding it answers: the last review kept here, at the same "
+                          "head, answers them in its own thread, with its own model and effort, so --model and "
+                          "--effort are refused with it; a finding takes one reply")
 
     measured = commands.add_parser("onboard", help="measure this checkout's repository read-only, print what it lacks")
     measured.add_argument("--since", help="where the counted period starts: a time with its UTC offset (90 days ago)")
@@ -95,7 +100,11 @@ def main(argv: list[str] | None = None) -> int:
         except leak.Refused as refusal:
             print(f"jalon: refused: {refusal}", file=sys.stderr)
             return 1
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    pair = (args.model, args.effort) if args.command == "review" else ()
+    if pair and (any(pair) if args.reply else not all(pair)):
+        parser.error("review takes --model and --effort, or --reply without them: a reply runs on its review's")
     try:
         match args.command, getattr(args, "verb", None):
             case "park", "file":
@@ -135,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
                 return status.review(args.number, args.word, args.head)
             case "onboard", _:
                 onboard.onboard(args.since, args.draft)
+            case "review", _ if args.reply:
+                return review.reply(args.number, args.reply)
             case "review", _:
                 return review.review(args.number, args.model, args.effort)
     except leak.Refused as refusal:

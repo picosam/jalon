@@ -2059,6 +2059,154 @@ def test_review_refuses_before_any_folder_or_reviewer(repo, outside, reviewer, o
     assert all(call.startswith(("repo view", "pr view", "issue view")) for call in calls(outside, ""))
 
 
+# review --reply: the author's one reply on a finding, answered in the last review's own thread.
+
+FINDINGS = ("## Findings\n\n1. `work.txt:1` is not what the issue asks.\n\n   Shown by `cat work.txt`.\n\n"
+            "2. `first.txt:1` is a note.\n\nVERDICT: changes requested\n")
+ANSWER = "1. stands: `cat work.txt` still prints it.\n\nVERDICT: changes requested\n"
+LEFT = ("Each finding replied to here has had its one reply: one that the answer says stands is left to the "
+        "maintainer, and jalon posts nothing more for it.")
+
+
+@pytest.fixture
+def reviewed(repo, outside, reviewer, opened, tmp_path):
+    """Pull request 23, private, after one review that found two things; the stand-in now answers ANSWER. Returns
+    the review's folder."""
+    answer(outside, "repo-view", "PRIVATE\n")
+    (reviewer / "report").write_text(FINDINGS)
+    (reviewer / "events").write_text(events(FINISHED))
+    assert run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo).returncode == 0
+    (reviewer / "args").unlink()
+    (reviewer / "report").write_text(ANSWER)
+    (outside / "calls").write_text("")
+    return folder_of(tmp_path)
+
+
+def replying(tmp_path, *passages):
+    path = tmp_path / "reply.md"
+    path.write_text("".join(f"## {passage}\n\nThe author's argument, with `true` and its output.\n\n"
+                            for passage in passages))
+    return path
+
+
+def test_review_reply_answers_in_the_last_review_s_thread_and_posts_the_reply_and_the_answer(
+        repo, outside, reviewer, opened, reviewed, tmp_path):
+    tip, _, address = opened
+    reply = replying(tmp_path, "`work.txt:1` is not what")
+    rewritten = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url.file:///elsewhere/.insteadOf",
+                 "GIT_CONFIG_VALUE_0": "file://"}  # git remote get-url would print another address
+    done = run("jalon", "review", "23", "--reply", reply, cwd=repo, env=rewritten)
+    assert done.returncode == 0, done.stderr
+    [place] = reviewed.glob("reply-*")
+    assert place.name.startswith("reply-1-") and done.stdout == ANSWER
+    assert done.stderr.startswith("jalon: VERDICT: changes requested from a-model at high in ")
+    assert (reviewer / "args").read_text().splitlines() == [
+        "exec", "-m", "a-model", "-c", "model_reasoning_effort=high", "-s", "workspace-write", "-C",
+        str(reviewed / "clone"), "--json", "-o", str(place / "answer.md"), "resume", "t", "-"]
+    words = (place / "words.md").read_text()
+    assert (reviewer / "stdin").read_text() == words
+    assert words.endswith(f"The author's reply, as written:\n\n{reply.read_text()}")
+    assert (place / "reply.md").read_text() == reply.read_text()
+    assert re.sub(r'"wall_seconds": \d+,', '"wall_seconds": N,', (place / "record.md").read_text()) == (
+        f"A reply to the last review of this pull request at `{tip}`, answered in that review's thread by `a-model` "
+        f"at `high`, run by `jalon review --reply`. The author's reply, as written:\n\n{reply.read_text()}\n\n"
+        f"The reviewer's answer, as written:\n\n{ANSWER}\n\n{LEFT}\n\n```json\n"
+        f'{{"jalon": "review", "pull_request": 23, "head": "{tip}", "reviewer": "codex", "model": "a-model", '
+        '"effort": "high", "verdict": "changes requested", "wall_seconds": N, '
+        '"tokens": {"input": 649983, "cached_input": 579712, "output": 9459}, "reply": 1}\n```\n')
+    assert calls(outside, "") == [
+        "repo view --json url --jq .url", f"pr view 23 --repo {address} --json headRefOid",
+        f"repo view {address} --json visibility --jq .visibility",
+        f"pr comment 23 --repo {address} --body-file {place / 'record.md'}"]
+    # The other finding takes its own reply, the second.
+    done = run("jalon", "review", "23", "--reply", replying(tmp_path, "`first.txt:1` is a note."), cwd=repo)
+    [second] = reviewed.glob("reply-2-*")
+    assert done.returncode == 0 and '"reply": 2}' in (second / "record.md").read_text()
+
+
+def test_review_reply_with_no_verdict_posts_nothing_and_leaves_the_finding_its_reply(
+        repo, outside, reviewer, opened, reviewed, tmp_path):
+    (reviewer / "report").write_text("1. stands.\n")
+    reply = replying(tmp_path, "`work.txt:1`")
+    done = run("jalon", "review", "23", "--reply", reply, cwd=repo)
+    [place] = reviewed.glob("reply-1-*")
+    assert done.returncode == 1 and done.stderr == (
+        f"jalon: no verdict: codex exited 0, and the report ends with no verdict line; kept in {place}\n")
+    assert not (place / "record.md").exists() and calls(outside, "pr comment") == []
+    (reviewer / "report").write_text(ANSWER)
+    done = run("jalon", "review", "23", "--reply", reply, cwd=repo)
+    assert done.returncode == 0 and len(list(reviewed.glob("reply-1-*/record.md"))) == 1
+
+
+def test_review_reply_does_not_post_a_record_the_list_refuses(repo, outside, reviewer, opened, reviewed, tmp_path,
+                                                             private_list):
+    answer(outside, "repo-view", "PUBLIC\n")
+    said = ANSWER.replace("stands:", f"stands, as {NAME} said:")
+    (reviewer / "report").write_text(said)
+    done = run("jalon", "review", "23", "--reply", replying(tmp_path, "`work.txt:1`"), cwd=repo)
+    [place] = reviewed.glob("reply-1-*")
+    assert done.returncode == 1 and calls(outside, "pr comment") == []
+    refusal = done.stderr.split("\n", 1)[1]  # the verdict line first, then the refusal
+    assert refusal.startswith(f"jalon: refused: the record is not posted, and stays in {place}:\n")
+    assert "private-name" in refusal
+    assert f"The reviewer's answer, as written:\n\n{said}\n\n{LEFT}\n\n```json\n" in (place / "record.md").read_text()
+
+
+@pytest.mark.parametrize("case", ["no kept folder", "another head", "no thread", "replied already", "names none",
+                                  "not in the report", "in two findings", "not UTF-8"])
+def test_review_reply_refuses_without_running_the_reviewer_or_posting(repo, outside, reviewer, opened, reviewed,
+                                                                     tmp_path, case):
+    tip, _, address = opened
+    report = reviewed / "report.md"
+    reply = replying(tmp_path, "Shown by `cat work.txt`.")
+    if case == "no kept folder":
+        shutil.rmtree(reviewed)
+        said = (f"no review of pull request 23 of {address} is kept in {tmp_path / 'tmp'}: a reply answers a review "
+                "whose folder this machine still holds")
+    elif case == "another head":
+        head = commit(repo, "more.txt", "a clean line\n", "more work")
+        answer(outside, "pr-view", json.dumps({"headRefOid": head}))
+        said = (f"pull request 23's head is {head}, not {tip}, the head of its last review, kept in {reviewed}: a reply "
+                "answers that review at that head; a new head takes a new review")
+    elif case == "no thread":
+        (reviewed / "events.jsonl").write_text(events(FINISHED[1:]))
+        said = (f"the last review of pull request 23, kept in {reviewed}, has no reviewer thread: its events.jsonl "
+                "holds no thread.started with a thread_id")
+    elif case == "replied already":  # a passage of the same finding, in its indented paragraph after a blank line
+        assert run("jalon", "review", "23", "--reply", replying(tmp_path, "`work.txt:1`"), cwd=repo).returncode == 0
+        (reviewer / "args").unlink()
+        (outside / "calls").write_text("")
+        reply = replying(tmp_path, "Shown by `cat work.txt`.")
+        said = (f'"## Shown by `cat work.txt`." names the finding at line 3 of {report}, which had its one reply in '
+                "reply 1: a finding that stands after it is left to the maintainer")
+    elif case == "not UTF-8":
+        reply.write_bytes(b"## \xff\n")
+        said = "cannot read the reply file: 'utf-8' codec can't decode byte 0xff in position 3: invalid start byte"
+    elif case == "names none":
+        reply.write_text("The author's argument, with no finding named.\n")
+        said = f"the reply does not open on a line `## <passage>`: each reply names its finding with a passage of it " \
+               f"quoted from {report}"
+    else:
+        passage, where = (("txt:1", f"is in 2 findings of {report}") if case == "in two findings" else
+                          ("a passage the report lacks", f"is not in {report}"))
+        reply = replying(tmp_path, passage)
+        said = f'"## {passage}" {where}: each reply names one finding, quoted as the report writes it'
+    replies = sorted(reviewed.glob("reply-*")) if reviewed.exists() else []
+    done = run("jalon", "review", "23", "--reply", reply, cwd=repo)
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+    assert not (reviewer / "args").exists() and calls(outside, "pr comment") == []
+    assert (sorted(reviewed.glob("reply-*")) if reviewed.exists() else []) == replies
+
+
+@pytest.mark.parametrize("given", [["--reply", "reply.md", "--model", "a-model"], ["--reply", "reply.md", "--effort",
+                                   "high"], ["--model", "a-model"], []])
+def test_review_takes_a_model_and_an_effort_or_a_reply_without_them(repo, outside, reviewer, given):
+    done = run("jalon", "review", "23", *given, cwd=repo)
+    assert done.returncode == 2 and done.stderr.endswith(
+        "jalon: error: review takes --model and --effort, or --reply without them: a reply runs on its review's\n")
+    assert not (reviewer / "args").exists() and calls(outside, "") == []
+
+
 # open: one pull request from the branch HEAD is on, which origin holds, closing its issue.
 
 CREATE = ("pr create --repo https://github.com/owner/name --base main --head 34-work --title change: the work "

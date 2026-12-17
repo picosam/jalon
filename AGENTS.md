@@ -70,6 +70,8 @@ Once a pull request is open, the maintainer is asked what it passes: no review, 
 
 The answer "one review" is an agent-relayed review window for that pull request at that head. Whoever built the change runs `jalon review <n> --model <model> --effort <effort>` once, with the model and effort put to the maintainer in that same question. On a verdict `jalon review` posts the record on the pull request itself, as written, after the private list.
 
+Whoever built the change and holds that a finding of that review is wrong may reply to it once, at the same head, with `jalon review <n> --reply <file>`, each reply in the file naming its finding: the reviewer answers in that review's own thread that the finding stands or is withdrawn, and the reply is posted beside its answer as one comment. A finding that still stands after its reply goes to the maintainer, who settles it; jalon takes no second reply on it.
+
 A record the private list refuses is not edited and not posted another way: the reviewer's words are not the author's to change.
 
 A change reaches `main` as one commit. Where its branch holds more, whoever built it squashes them into one before the last test run and pushes that commit to the branch with `jalon push --force-with-lease`. The maintainer grants that forced push for the branch of one's own pull request, and for nothing else.
