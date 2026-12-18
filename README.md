@@ -675,6 +675,121 @@ Its limits:
   reports are the thread's, the first review's included, and a reply's
   record states them as reported.
 
+## The record a landed change leaves
+
+A change that goes from `jalon start` to `jalon land` leaves up to nine
+kinds of piece on GitHub, each written by one command: a review's record
+only where a review gave a verdict, a reply's only where a reply was
+answered. Below, `<owner>/<name>` is the repository, `<n>` the pull request,
+`<issue>` the issue it closes, `<sha>` a commit id in full and `<7>` its
+first seven characters.
+
+| Piece | Written by | Where it sits | The commit it names |
+|---|---|---|---|
+| `jalon/tests` | `jalon status tests` | a status on the pull request's head | `<7>`, in its description |
+| `jalon/title` | `jalon status title` | a status on the pull request's head | none |
+| `jalon/review` | `jalon status review` | a status on the pull request's head | none |
+| The test run | `jalon status tests` | a comment on the pull request | `<7>` |
+| A review's record | `jalon review` | a comment on the pull request | `<sha>`, in its first line and in `head` |
+| A reply's record | `jalon review --reply` | a comment on the pull request | `<sha>`, in its first line and in `head` |
+| The approver's word | `jalon status review` | a comment on the pull request | `<7>` |
+| The start | `jalon start` | a comment on the issue | none |
+| The closing line | `jalon open` | the first line of the pull request's body | none |
+
+Five reads fetch them. The first gives the pull request of a commit on the
+default branch, with its number, `head.sha`, `merge_commit_sha`, `merged_at`
+and `body`; the second the issue it closes; the third every status on a
+commit, the newest first, each with its `context`, `state`, `description`,
+`creator` and `created_at`; the last two the comments, the oldest first:
+
+    gh api repos/<owner>/<name>/commits/<sha>/pulls
+    gh pr view <n> --repo https://github.com/<owner>/<name> --json closingIssuesReferences
+    gh api repos/<owner>/<name>/commits/<sha>/statuses
+    gh api --paginate repos/<owner>/<name>/issues/<n>/comments
+    gh api --paginate repos/<owner>/<name>/issues/<issue>/comments
+
+The description of each status, as its command posts it. `jalon/tests`, at
+`success` and at `failure`:
+
+    <count> commands passed at <7>; run here by jalon status tests
+    Command <place> of <count> exited <code> at <7>; run here by jalon status tests
+
+`jalon/title`, at `success`, where both were checked, then where the
+repository is private, then where its default branch declares no
+`[commits]`; and at `failure`, for the private list, then for the
+vocabulary:
+
+    The title passes the private list and the declared vocabulary; posted by jalon status title
+    The title passes the declared vocabulary; posted by jalon status title
+    The title passes the private list; posted by jalon status title
+    The title does not pass the private list; posted by jalon status title
+    The title does not read as jalon.toml [commits] allows; posted by jalon status title
+
+`jalon/review`, which no command posts at another state than `success`:
+
+    On the maintainer's word, quoted in a comment on the pull request; posted by jalon status review
+
+The first line of each comment, as its command writes it. The test run, with
+`<state>` one of `success` and `failure`, and each time in UTC as
+`2026-12-17T23:13:28Z`:
+
+    `jalon/tests` is posted as `<state>` on `<7>`: the commands the default branch declares, run here by `jalon status tests` from <began> to <ended>. Each command, the last line it printed and its exit code:
+
+A review's record:
+
+    One review of this pull request at `<sha>`, by `<model>` at `<effort>`, run by `jalon review`. The reviewer's report, as written:
+
+A reply's record:
+
+    A reply to the last review of this pull request at `<sha>`, answered in that review's thread by `<model>` at `<effort>`, run by `jalon review --reply`. The author's reply, as written:
+
+The approver's word, whose last line is ``Posted by `jalon status review`.``:
+
+    `jalon/review` is posted on `<7>` on the maintainer's word:
+
+The start, the whole comment, in one of two forms:
+
+    Started by `jalon start` on branch `<branch>`. The criteria were read as this issue's body was last edited at <time>.
+    Started by `jalon start` on branch `<branch>`. The criteria were read as this issue was filed at <time>; its body was never edited.
+
+The closing line:
+
+    Closes #<issue>
+
+A review's record and a reply's each end with a fenced `json` block of one
+line, an object. A review's holds nine keys, in this order: `jalon`,
+`pull_request`, `head`, `reviewer`, `model`, `effort`, `verdict`,
+`wall_seconds` and `tokens`, itself an object of `input`, `cached_input` and
+`output`. A reply's holds the same nine and then `reply`, the reply's number
+among those to that review. "Reviewing a pull request" says what each holds.
+
+Each status sits on the commit that was the pull request's head when its
+command ran, and a comment names that commit. `jalon land` pushes the head
+itself, so after it the commit on the default branch carries the three
+statuses, and `merge_commit_sha` equals `head.sha`. A pull request tested or
+reviewed at several heads keeps a test run, a record or a word for each: the
+pieces of the landed change are those that name the landed commit. A commit
+GitHub writes from the merge button carries no status: the three stay on the
+head, which is then not on the default branch. Read on 2026-12-17 in this
+repository, that was so for the 13 pull requests GitHub had squashed.
+
+`jalon/review` at `success` states that the approver said to land, quoted in
+the comment of the approver's word. It does not state that a reviewer found
+the change clean: a reviewer's verdict is `verdict` in a review's record, for
+the commit in `head`, and a change may land with no review, or after one that
+asked for changes.
+
+Every piece is written under the account `gh` is signed in to where its
+command runs: nothing in the record tells whoever built the change, whoever
+ran its review and whoever approved it apart.
+
+A record posted by v0.2.0 or an earlier jalon opens `One read of this pull
+request at` in place of `One review of this pull request at`; the rest of
+its first line and its nine keys are the same. A commit that lands with no
+pull request carries the three statuses itself, and its comments are on the
+commit (`gh api repos/<owner>/<name>/commits/<sha>/comments`): they are
+written by hand, in no fixed form.
+
 ## Checking commits
 
 A change lands by a push of its own commit, so each commit's subject reaches
