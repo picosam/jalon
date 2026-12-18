@@ -756,6 +756,11 @@ The closing line:
 
     Closes #<issue>
 
+`jalon open` writes the closing line. A body edited since, or a pull request
+opened another way, may open otherwise. The issue a landing closes is the one
+the second read returns: an issue the branch is linked to, as `jalon start`
+links it, is closed whatever the body says.
+
 A review's record and a reply's each end with a fenced `json` block of one
 line, an object. A review's holds nine keys, in this order: `jalon`,
 `pull_request`, `head`, `reviewer`, `model`, `effort`, `verdict`,
@@ -764,14 +769,22 @@ line, an object. A review's holds nine keys, in this order: `jalon`,
 among those to that review. "Reviewing a pull request" says what each holds.
 
 Each status sits on the commit that was the pull request's head when its
-command ran, and a comment names that commit. `jalon land` pushes the head
-itself, so after it the commit on the default branch carries the three
-statuses, and `merge_commit_sha` equals `head.sha`. A pull request tested or
-reviewed at several heads keeps a test run, a record or a word for each: the
-pieces of the landed change are those that name the landed commit. A commit
-GitHub writes from the merge button carries no status: the three stay on the
-head, which is then not on the default branch. Read on 2026-12-17 in this
-repository, that was so for the 13 pull requests GitHub had squashed.
+command ran, and a comment names that commit. A command run again at the same
+commit posts another status of the same context; the newest of a context is
+the one that counts. `jalon land` pushes the head itself, so after it the
+commit on the default branch carries the three statuses, and
+`merge_commit_sha` equals `head.sha`. `jalon land` reads none of the three
+statuses, so the commit it lands may hold `jalon/tests` at `failure`. A pull
+request tested or reviewed at several heads keeps a test run, a record or a
+word for each: the pieces of the landed change are those that name the landed
+commit.
+
+A commit GitHub writes from the merge button carries no status; whatever
+statuses were posted stay on the head, which is then not on the default
+branch. Read on 2026-12-17 in this repository, all three stayed on the head
+for the 13 pull requests GitHub had squashed. Read on 2026-12-18 in two
+private repositories, each with one such pull request, the head held two
+statuses in one and none in the other.
 
 `jalon/review` at `success` states that the approver said to land, quoted in
 the comment of the approver's word. It does not state that a reviewer found
@@ -781,14 +794,23 @@ asked for changes.
 
 Every piece is written under the account `gh` is signed in to where its
 command runs: nothing in the record tells whoever built the change, whoever
-ran its review and whoever approved it apart.
+ran its review and whoever approved it apart. A comment or a pull request's
+body can be edited after its command wrote it. A comment's `updated_at`, later
+than its `created_at`, shows it.
 
-A record posted by v0.2.0 or an earlier jalon opens `One read of this pull
-request at` in place of `One review of this pull request at`; the rest of
-its first line and its nine keys are the same. A commit that lands with no
-pull request carries the three statuses itself, and its comments are on the
-commit (`gh api repos/<owner>/<name>/commits/<sha>/comments`): they are
-written by hand, in no fixed form.
+No piece states the version of jalon that wrote it. A record posted by v0.2.0
+or an earlier jalon opens `One read of this pull request at` in place of `One
+review of this pull request at`; the rest of its first line and its nine keys
+are the same.
+
+A commit that lands with no pull request holds only what was posted on it, by
+hand and in no fixed form: its statuses on the commit itself, and its comments
+on the commit, read with `gh api repos/<owner>/<name>/commits/<sha>/comments`.
+A commit a workflow pushes may hold none. One more read gives what pushed a
+commit to the default branch, and when: each push, with its `actor`,
+`timestamp`, `before` and `after`:
+
+    gh api --paginate "repos/<owner>/<name>/activity?ref=refs/heads/<branch>"
 
 ## Checking commits
 
