@@ -1038,16 +1038,24 @@ Its limits:
 - it applies nothing: no label is created, no hook placed, no file written;
 - it does not read how the repository's own tools land a change, nor its
   test commands: a session reads those by hand;
-- a ruleset is printed and proposed for nothing: the proposal reads the
-  branch rule alone;
+- a ruleset is printed and proposed for nothing: the proposal reads the branch
+  rule alone. Where a ruleset requires a pull request, the proposal still says
+  that one is not required. `gh api <path>/rules/branches/<default branch>`
+  gives the rules that apply to the branch, those of rulesets included, and
+  `jalon onboard` does not run it;
 - the tracked files are those of the checkout's index, not of the default
   branch;
 - a repository of 1,000 labels or 10,000 merged pull requests is not
   measured;
 - a tracked path or a subject that is not UTF-8 stops the run at git's
   output, which is then not read;
-- it was not measured on a repository in an organisation, nor on a plan that
-  cannot set a branch rule.
+- it was measured on 2026-12-18 on one private repository of an organisation
+  on GitHub's `enterprise` plan, by an account with the `admin` role on it.
+  Every read was answered and the five parts were printed. The list of
+  rulesets held the organisation's own beside the repository's, and the
+  command does not say which is which;
+- it was not measured on a plan that cannot set a branch rule, nor on a
+  repository of an organisation read by an account without the `admin` role.
 
 ## Releases
 
