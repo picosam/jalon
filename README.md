@@ -233,9 +233,23 @@ Its limits:
   must allow one merge method. A merge made there is a commit GitHub writes,
   not git in the clone;
 - it relies on two settings of the repository. The branch rule requires the
-  statuses and no pull request: one that required a pull request would refuse
-  the push. And the repository deletes branches on merge: where it does not,
-  the head branch stays until it is deleted by hand.
+  statuses. And the repository deletes branches on merge: where it does not,
+  the head branch stays until it is deleted by hand;
+- where a rule requires a pull request and an approval, the push is still
+  how a change lands, as
+  [decision 92](decisions/92-landing-under-a-required-pull-request.md) rules
+  from the runs of 2026-12-19 on private repositories of a personal account
+  and of an organisation, one run of each step. Four things follow. The push
+  needs an approval GitHub counts, a second account's or one left by a
+  workflow the repository's owner allows: without one GitHub refuses it, and
+  jalon lands nothing there. An unsigned head is refused where a rule
+  requires signed commits: the head is signed before it is tested, and
+  `jalon land` signs nothing. GitHub's approval is not tied to one commit: it
+  outlived a rebase that kept the diff, so the commit an approval was given
+  for is stated by the comment `jalon status review` writes and by nothing of
+  GitHub's. And a rule's allowed merge methods do not refuse a pushed head.
+  Not measured: an approval by a second account, a rule with required
+  reviewers or code owners, a merge queue, a signed head.
 
 ## Starting an issue's work
 
@@ -1039,10 +1053,15 @@ Its limits:
 - it does not read how the repository's own tools land a change, nor its
   test commands: a session reads those by hand;
 - a ruleset is printed and proposed for nothing: the proposal reads the branch
-  rule alone. Where a ruleset requires a pull request, the proposal still says
-  that one is not required. `gh api <path>/rules/branches/<default branch>`
-  gives the rules that apply to the branch, those of rulesets included, and
-  `jalon onboard` does not run it;
+  rule alone. Where GitHub lists a ruleset whose target is a branch and the
+  branch rule requires no pull request, the proposal says that the branch
+  rule requires none and that the rulesets are not read for it, and names
+  `gh api <path>/rules/branches/<default branch> --hostname <host> --paginate`,
+  which gives the rules that apply to the branch, those of rulesets included,
+  on the host measured and every page of them. `jalon onboard` does not run
+  it, and says nothing of the statuses a ruleset requires. Where the branch
+  rule holds required reviews, the proposal says "with an approval" whatever
+  the count of approving reviews it asks for, zero included;
 - the tracked files are those of the checkout's index, not of the default
   branch;
 - a repository of 1,000 labels or 10,000 merged pull requests is not

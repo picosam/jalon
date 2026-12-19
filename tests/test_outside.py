@@ -2469,6 +2469,27 @@ def test_onboard_counts_the_period_since_gives_and_says_where_the_clone_and_gith
     assert period.startswith(f"## The period, from {since.astimezone(datetime.UTC):%Y-%m-%dT%H:%M:%SZ} to ")
 
 
+@pytest.mark.parametrize("rule, rulesets, said", [
+    ({"required_pull_request_reviews": {"required_approving_review_count": 1}}, [],
+     "a pull request is required, with an approval: GitHub takes the push of an approved head, as jalon's "
+     "decisions/92-landing-under-a-required-pull-request.md says"),
+    ({}, [{"name": "main", "target": "branch", "enforcement": "active"}],
+     "a pull request is not required by the branch rule; the rulesets are not read for it: "
+     "gh api repos/owner/name/rules/branches/main --hostname github.com --paginate gives the rules that apply"),
+    ({}, [{"name": "tags", "target": "tag", "enforcement": "active"}], "a pull request is not required"),
+    ({}, [], "a pull request is not required")])
+def test_onboard_says_of_a_pull_request_what_the_branch_rule_and_the_list_of_rulesets_support(measured, outside, rule,
+                                                                                               rulesets, said):
+    repo, _ = measured
+    answered(outside, "/branches/main/protection", rule)
+    answered(outside, "/rulesets", [rulesets])
+    done = run("jalon", "onboard", cwd=repo)
+    assert done.returncode == 0, done.stderr
+    line = next(line for line in done.stdout.splitlines() if line.startswith("the rule on main: "))
+    assert line.endswith("; " + said), line
+    assert "would refuse" not in done.stdout
+
+
 @pytest.mark.parametrize("case, said", [
     ("a date alone", "--since '2026-06-01' is not a time with its UTC offset"),
     ("a time with no offset", "--since '2026-06-01T10:00:00' is not a time with its UTC offset"),

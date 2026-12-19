@@ -23,6 +23,7 @@ from .status import _api
 
 LABELS = ("decision", "parked", "none", "quick", "full")
 STATUSES = ("jalon/tests", "jalon/title", "jalon/review")
+RULED = "decisions/92-landing-under-a-required-pull-request.md"  # a push where a rule requires a pull request
 INSTRUCTIONS = re.compile(r"(^|/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$|^\.(claude|agents|codex)/")
 FULL = {"labels": 1000, "merged pull requests": 10000}  # a list that comes back this long is not all read: refused
 UTC = datetime.UTC
@@ -230,8 +231,11 @@ def onboard(since: str | None = None, draft: Path | None = None) -> None:
         ("GitHub gives none; " if rule is None else "")
         + f"required of the three statuses: {_names(name for name in STATUSES if name in required)}; "
         f"not required: {_names(name for name in STATUSES if name not in required)}; a pull request is "
-        + ("required, which would refuse a landing by push" if (rule or {}).get("required_pull_request_reviews")
-           else "not required")))
+        + (f"required, with an approval: GitHub takes the push of an approved head, as jalon's {RULED} says"
+           if (rule or {}).get("required_pull_request_reviews") else
+           f"not required by the branch rule; the rulesets are not read for it: gh api {path}/rules/branches/{default} "
+           f"--hostname {host} --paginate gives the rules that apply"
+           if any(each.get("target") == "branch" for each in rulesets or []) else "not required")))
     print("branches deleted on merge: " + given("delete_branch_on_merge", "yes",
                                                 "no: a landed head branch stays until it is deleted by hand"))
     if table is None:
