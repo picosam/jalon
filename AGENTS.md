@@ -80,9 +80,9 @@ A change reaches `main` as one commit. Where its branch holds more, whoever buil
     git commit
     jalon push --force-with-lease origin <branch>
 
-`jalon status review <n> --word "<words>"` posts `jalon/review`. It is run only on the maintainer's word, given for that pull request at that head, and it quotes the words on the pull request.
+`jalon status review <n> --word "<words>" --head <commit>` posts `jalon/review`. It is run only on the maintainer's word, given for that pull request at that head, and it quotes the words on the pull request. `<commit>` is the full id of the pull request's head that word was given for, here and in `jalon land`. Where either command refuses a head that is another commit, nothing is posted or pushed, and the new head goes back to the maintainer.
 
-On that same word, once the three statuses are on the head, whoever built the change runs `jalon land <n>`: it refuses a head that is not one commit on `main`, pushes the head commit to `main` through `jalon push`, and runs `jalon finish <n>` at once, without waiting for GitHub. GitHub then shows the pull request as merged, deletes its branch and closes its issue. No merge is armed, and none is run from the pull request.
+On that same word, once the three statuses are on the head, whoever built the change runs `jalon land <n> --head <commit>`: it refuses a head that is not that commit, or not one commit on `main`, pushes the head commit to `main` through `jalon push`, and runs `jalon finish <n>` at once, without waiting for GitHub. GitHub then shows the pull request as merged, deletes its branch and closes its issue. No merge is armed, and none is run from the pull request.
 
 ## How a data commit lands
 
