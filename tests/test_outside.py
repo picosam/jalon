@@ -1737,6 +1737,25 @@ def test_finish_refusing_uncommitted_changes_leaves_the_index_as_it_was(repo, ou
 # land: a pull request's head pushed to its base branch, then finished here.
 
 LANDING = "state,headRefOid,baseRefName"
+CONTEXTS = ("jalon/tests", "jalon/title", "jalon/review")
+
+
+def status_of(context, state, minute, number):
+    """One status of a commit, in the shape `gh api repos/picosam/jalon/commits/<sha>/statuses` printed on
+    2026-12-20, cut to what is read and a little more: its time is minutes after 10:00 that day."""
+    return {"id": number, "context": context, "state": state, "description": f"{context}: {state}",
+            "target_url": None, "created_at": f"2026-12-20T10:{minute:02d}:00Z",
+            "updated_at": f"2026-12-20T10:{minute:02d}:00Z"}
+
+
+def given_statuses(outside, head, *pages, code=0):
+    """GitHub's answer to the read of `head`'s statuses through `--paginate --slurp`: a list of its pages."""
+    answered(outside, f"/commits/{head}/statuses", list(pages), code)
+
+
+def reading(head):
+    """The read of `head`'s statuses, cut as `asked` cuts it."""
+    return f"api repos/owner/name/commits/{head}/statuses"
 
 
 def landing(outside, repo, state="OPEN"):
@@ -1755,6 +1774,7 @@ def landing(outside, repo, state="OPEN"):
         for now, key in ((state, "out"), ("MERGED", "merged")):
             shape = {name: value for name, value in {**full, "state": now}.items() if name in fields.split(",")}
             (outside / f"pr-view--json-{fields}.{key}").write_text(json.dumps(shape, separators=(",", ":")))
+    given_statuses(outside, head, [status_of(context, "success", 1, number) for number, context in enumerate(CONTEXTS, 1)])
     return head
 
 
@@ -1812,7 +1832,7 @@ def test_land_pushes_a_head_only_where_it_is_one_commit_on_the_base_branch_at_or
     if case == "one commit":
         assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
         assert remote_tip(repo) == [head] and branch(repo, "main") == head and branch(repo, "7-work") == ""
-        assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+        assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
         return
     said = (f"pull request 7's head {head} is not one commit on {tip}, main at origin: rebase the branch on it as one "
             "commit and test again; nothing is pushed")
@@ -1833,7 +1853,7 @@ def test_land_tidies_the_clone_at_once_while_github_still_shows_the_pull_request
     assert remote_tip(repo) == [head] and branch(repo, "main") == head and branch(repo, "7-work") == ""
     assert remote_tip(repo, "refs/heads/7-work") == [head]  # GitHub has not deleted it, so origin's copy is kept
     assert run("git", "rev-parse", "refs/remotes/origin/7-work", cwd=repo).stdout.strip() == head
-    assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+    assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
 
 
 def test_land_runs_no_finish_where_the_push_is_refused(repo, outside, private_list):
@@ -1849,7 +1869,7 @@ def test_land_runs_no_finish_where_the_push_is_refused(repo, outside, private_li
     assert said[-1] == f"jalon: refused: the push of {head} to main was refused: nothing is landed"
     assert any("a rule of the remote refuses this push" in line for line in said[:-1])  # git's own words first
     assert remote_tip(repo) == tip and branch(repo, "7-work") == head
-    assert asked(outside) == ["repo view", "pr view", "repo view"]  # the push check's read; no finish
+    assert asked(outside) == ["repo view", "pr view", reading(head), "repo view"]  # the push check's read; no finish
 
 
 def test_land_says_the_head_landed_where_jalon_finish_refuses(repo, outside, private_list):
@@ -1862,7 +1882,7 @@ def test_land_says_the_head_landed_where_jalon_finish_refuses(repo, outside, pri
     assert done.stderr.splitlines()[-1] == (f"jalon: landed {head} on main; the clone is not tidied: branch 7-work is "
                                             f"at {old}, not at pull request 7's head {head}: nothing is changed")
     assert remote_tip(repo) == [head] and branch(repo, "7-work") == old
-    assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+    assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
 
 
 
@@ -1898,6 +1918,107 @@ def test_land_with_head_pushes_only_that_commit(repo, outside, private_list, giv
         assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
         assert remote_tip(repo) == tip and branch(repo, "7-work") == head != seen
         assert asked(outside) == ["repo view", "pr view"]
+
+
+def judged(tests="success", title="success", review="success", minute=1):
+    return [status_of(context, state, minute, number) for number, (context, state)
+            in enumerate(zip(CONTEXTS, (tests, title, review)), 1) if state is not None]
+
+
+# Pages as GitHub gives them, the newest first; the order within a page is never what decides.
+JUDGED = {
+    "three at success": ([judged()], None),
+    "one missing": ([judged(review=None)], "jalon/review none"),
+    "one at failure": ([judged(tests="failure")], "jalon/tests failure"),
+    "one at pending": ([judged(title="pending")], "jalon/title pending"),
+    "one at error, two missing": ([judged(title=None, review="error", tests=None)],
+                                  "jalon/tests none, jalon/title none, jalon/review error"),
+    "none at all": ([], "jalon/tests none, jalon/title none, jalon/review none"),
+    "another context at failure": ([[status_of("ci/build", "failure", 2, 9)] + judged()], None),
+    "an older failure under a newer success": ([judged(minute=5) + judged(tests="failure")], None),
+    "an older success under a newer failure": ([judged(tests="failure", minute=5) + judged()], "jalon/tests failure"),
+    "a newer success listed after an older failure": ([judged(tests="failure") + judged(minute=5)], None),
+    "one time, the greater id at success": ([[status_of("jalon/tests", "success", 1, 8)] + judged(tests="failure")], None),
+    "one time, the greater id at failure": ([[status_of("jalon/tests", "failure", 1, 8)] + judged()],
+                                            "jalon/tests failure"),
+    "two pages": ([judged(tests=None)[:1], judged(tests=None)[1:] + judged(title=None, review=None)], None),
+    "two pages, the failure on the second": ([judged(tests=None), [status_of("jalon/tests", "failure", 1, 9)]],
+                                             "jalon/tests failure"),
+    "two pages, an older failure on the second": ([judged(minute=5), judged(tests="failure")], None),
+}
+
+
+@pytest.mark.parametrize("case", list(JUDGED))
+def test_land_lands_only_where_the_newest_of_each_of_the_three_statuses_is_success(repo, outside, private_list, case):
+    pages, missed = JUDGED[case]
+    head = landing(outside, repo)
+    github(outside, repo)
+    given_statuses(outside, head, *pages)
+    tip = remote_tip(repo)
+    done = run("jalon", "land", "7", cwd=repo)
+    assert calls(outside, "api") == [f"{reading(head)} --hostname github.com --paginate --slurp"]
+    if missed is None:
+        assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
+        assert remote_tip(repo) == [head] != tip
+        assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
+        return
+    said = (f"pull request 7's head {head} lands only with the newest of jalon/tests, jalon/title, jalon/review at "
+            f"success, and has {missed}: nothing is pushed")
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+    assert remote_tip(repo) == tip and branch(repo, "7-work") == head and branch(repo, "main") != head
+    assert asked(outside) == ["repo view", "pr view", reading(head)]  # no push: its visibility read never came
+
+
+def test_land_refuses_where_github_refuses_the_read_of_the_statuses(repo, outside, private_list):
+    head = landing(outside, repo)
+    github(outside, repo)
+    refused = "HTTP 404: Not Found (https://api.github.com/repos/owner/name/commits/x/statuses)"
+    answered(outside, f"/commits/{head}/statuses", refused, 1)
+    tip = remote_tip(repo)
+    done = run("jalon", "land", "7", cwd=repo)
+    said = (f"the statuses of pull request 7's head {head} were not read: gh {reading(head)}: {refused}; nothing is "
+            "pushed")
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"jalon: refused: {said}\n")
+    assert remote_tip(repo) == tip and branch(repo, "7-work") == head
+    assert asked(outside) == ["repo view", "pr view", reading(head)]  # one read: GitHub's answer is not asked again
+    given_statuses(outside, head, judged())  # the same landing, the read answered
+    done = run("jalon", "land", "7", cwd=repo)
+    assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
+    assert remote_tip(repo) == [head]
+
+
+def test_land_with_no_statuses_reads_none_and_lands_as_before(repo, outside, private_list):
+    head = landing(outside, repo)
+    github(outside, repo)
+    given_statuses(outside, head, judged(tests="failure"))
+    tip = remote_tip(repo)
+    done = run("jalon", "land", "7", cwd=repo)  # the control: read, the same head refuses
+    assert done.returncode == 1 and "has jalon/tests failure: nothing is pushed" in done.stderr
+    assert remote_tip(repo) == tip
+    (outside / "calls").write_text("")
+    done = run("jalon", "land", "7", "--no-statuses", cwd=repo)
+    assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
+    said = [line for line in done.stderr.splitlines() if line.startswith("jalon: ")]  # git's push lines besides
+    assert said == [f"jalon: the three statuses of {head} were not read: --no-statuses"]
+    assert remote_tip(repo) == [head] and branch(repo, "7-work") == ""
+    assert calls(outside, "api") == []
+    assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+
+
+@pytest.mark.parametrize("case", ["--head another commit", "two commits"])
+def test_land_with_no_statuses_still_refuses_what_it_refused_before(repo, outside, private_list, case):
+    head = landing(outside, repo)
+    if case == "two commits":
+        head = commit(repo, "more.txt", "a clean line\n", "more work")
+        landing(outside, repo)
+    tip = remote_tip(repo)
+    given = ["--head", tip[0]] if case.startswith("--head") else []
+    done = run("jalon", "land", "7", "--no-statuses", *given, cwd=repo)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.startswith("jalon: refused: pull request 7's head ") and "nothing is pushed" in done.stderr
+    assert "were not read" not in done.stderr  # the line comes where the read would, after these refusals
+    assert remote_tip(repo) == tip and branch(repo, "7-work") == head
+    assert asked(outside) == ["repo view", "pr view"]
 
 # review: one review of a pull request, run here with a stand-in codex; on a verdict its record is posted.
 

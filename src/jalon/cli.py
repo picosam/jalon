@@ -61,9 +61,11 @@ def _parser() -> argparse.ArgumentParser:
     finished = commands.add_parser("finish", help="delete a merged pull request's branch here, onto its base branch")
     finished.add_argument("number", type=int, help="the pull request")
 
-    landed = commands.add_parser("land", help="push a pull request's head to its base branch, then finish it here")
+    landed = commands.add_parser("land", help="push a pull request's head to its base branch once its newest "
+                                 "jalon/tests, jalon/title and jalon/review are each success, then finish it here")
     landed.add_argument("number", type=int, help="the pull request")
     landed.add_argument("--head", help="the full id of the commit approved: any other head refuses")
+    landed.add_argument("--no-statuses", action="store_true", help="land without reading the three statuses")
 
     posted = commands.add_parser("status", help="post jalon/tests, jalon/title or jalon/review on a pull request's head")
     posts = posted.add_subparsers(dest="verb", required=True)
@@ -135,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
             case "finish", _:
                 print(finish.finish(args.number))
             case "land", _:
-                return land.land(args.number, args.head)
+                return land.land(args.number, args.head, not args.no_statuses)
             case "status", "tests":
                 return status.tests(args.number)
             case "status", "title":

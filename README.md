@@ -29,7 +29,7 @@ could land after a newer status for the same commit and context.
 | `jalon commit message\|branch` | git's `commit-msg` and `pre-commit` hooks: a commit's subject against the vocabulary `jalon.toml` declares, and a commit on the default branch against its data folders. |
 | `jalon start` | Checks out an issue's linked branch in this checkout, making it if the issue has none, after refusing an issue with no "Done when"; records on the issue when its criteria were read. |
 | `jalon open` | Opens one ready pull request from the branch `HEAD` is on, against the default branch, with a body that opens with the line closing its issue; on a repository that is not private the title and the body pass the private list first. It refuses a branch `origin` does not hold at `HEAD`'s commit, pushes nothing and posts no status. |
-| `jalon land` | Pushes an open pull request's head commit to its base branch through `jalon push`, after refusing a head that is not one commit on the base branch's commit at `origin`, then runs `jalon finish` at once, without waiting for GitHub. It reads no status and posts none. |
+| `jalon land` | Pushes an open pull request's head commit to its base branch through `jalon push`, after refusing a head that is not one commit on the base branch's commit at `origin` and a head whose newest `jalon/tests`, `jalon/title` and `jalon/review` are not each `success`, then runs `jalon finish` at once, without waiting for GitHub. With `--no-statuses` it does not read those statuses. It posts no status. |
 | `jalon finish` | Deletes a merged pull request's branch in this clone, or, run by `jalon land`, the branch of one it has just pushed, and brings the clone onto the base branch at the remote's commit, after refusing a branch that is not the pull request's head; changes nothing on GitHub. |
 | `jalon review` | Runs one review of a pull request here, in a fresh clone at its head with the issue it closes beside it, prints the report and its verdict, keeps the round's record and posts it as one comment on the pull request; posts no status. |
 | `jalon onboard` | Measures the checkout's repository read-only and prints its figures and what it lacks before it can take jalon on: its settings on GitHub, the clone's hooks, how its changes land month by month and over one period, and one proposal. It fetches nothing and writes nothing, here or on GitHub. |
@@ -181,8 +181,9 @@ branch, once the three statuses are on that commit:
     jalon push origin <sha>:refs/heads/<default branch>
 
 `jalon land <n>` makes that push, after refusing a head that is not one
-commit on the default branch, and then runs `jalon finish <n>`: see "Landing
-a pull request".
+commit on the default branch and, unless it is run with `--no-statuses`, a
+head on which the newest status of any one of the three is not `success`,
+and then runs `jalon finish <n>`: see "Landing a pull request".
 
 A commit that touches only a data folder `jalon.toml` declares can land with
 no pull request: the same push, of that commit, once the three statuses are
@@ -262,15 +263,18 @@ not, the head branch stays until it is deleted by hand.
 The repository sets no rule on its default branch, or a rule that requires
 none of the three statuses or only some of them, and no pull request.
 
-GitHub refuses nothing for a status no rule requires, and `jalon land` reads
-none of the three statuses: it lands a head that lacks one. Not measured: no
-run of `jalon land` is recorded here on a repository of GitHub's with no
-rule, or with a rule that requires some of the three.
+GitHub refuses nothing for a status no rule requires. `jalon land` reads
+the head's statuses and refuses unless the newest of each of the three is
+`success`; a landing made with `--no-statuses`, or by a plain `git push` of
+the head, passes that refusal. Not measured: no run of `jalon land` is
+recorded here on a repository of GitHub's with no rule, or with a rule that
+requires some of the three.
 
 For each status no rule requires, the gate rests on the author's side alone:
 the three hooks placed in the clone, and jalon's commands run in their
-order. A status a rule does require is still GitHub's to require. The three
-statuses and the comments are still posted, and remain the record.
+order, the refusal of `jalon land` among them. A status a rule does require
+is still GitHub's to require. The three statuses and the comments are still
+posted, and remain the record.
 
 ### The three statuses required, and no pull request
 
@@ -504,6 +508,22 @@ tested again; and a merge commit. The base branch's commit is read with `git
 show-ref --verify --hash refs/remotes/origin/<base>`, as `jalon finish`
 reads a branch.
 
+After those refusals and before it pushes, it reads every page of the head
+commit's statuses in one call, `gh api <path>/commits/<head>/statuses
+--hostname <host> --paginate --slurp`. It looks at `jalon/tests`,
+`jalon/title` and `jalon/review`; a status of any other context is not read
+for this. The newest status of a context is the one created last
+(`created_at`), and the one with the greatest `id` where two share a time:
+the order GitHub lists them in does not decide. Unless the newest of each of
+the three is `success`, it refuses, exit 1 and pushing nothing, and names
+each of the three that is not, with its state (`failure`, `pending`,
+`error`), or "none" where the commit carries no status of that context.
+Where GitHub refuses the read, it refuses, pushing nothing, and says the
+statuses were not read, with GitHub's words. With `--no-statuses` it makes
+no such read and lands without it, and prints one line on standard error
+saying that the three statuses of that head were not read: this is for a
+repository that does not post the three.
+
 It pushes the head commit through the code of `jalon push`, as `jalon push
 origin <head>:refs/heads/<base>`. Where git or the remote refuses the push,
 it exits 1 after git's own words, the base branch on the remote unchanged,
@@ -525,9 +545,9 @@ It posts no status, writes no comment, and runs no merge, release or squash.
 
 Its limits:
 
-- it reads none of the three statuses, which GitHub's branch rule requires
-  of the pushed commit: on a repository whose branch rule does not require
-  them, it lands without them;
+- it does not read who posted a status: nothing here checks it;
+- a status that changes between the read and the push is not seen: where a
+  rule of GitHub's requires the three, GitHub reads them again at the push;
 - it lands one pull request per run, and one built on another's branch lands
   after that one;
 - it does not wait for GitHub: it tidies the clone once `origin` holds the
@@ -929,8 +949,11 @@ command ran, and a comment names that commit. A command run again at the same
 commit posts another status of the same context; the newest of a context is
 the one that counts. `jalon land` pushes the head itself, so after it the
 commit on the default branch carries the three statuses, and
-`merge_commit_sha` equals `head.sha`. `jalon land` reads none of the three
-statuses, so the commit it lands may hold `jalon/tests` at `failure`. A pull
+`merge_commit_sha` equals `head.sha`. `jalon land` refuses a head on which
+the newest status of any one of the three is not `success`, unless it is run
+with `--no-statuses`: a
+commit landed with that option, landed before `jalon land` made this read,
+or landed another way may hold `jalon/tests` at `failure`. A pull
 request tested or reviewed at several heads keeps a test run, a record or a
 word for each: the pieces of the landed change are those that name the landed
 commit.
