@@ -21,7 +21,7 @@ import zipfile
 
 import pytest
 
-from conftest import LIST, run
+from conftest import LIST, SRC, run
 
 pytestmark = pytest.mark.skipif(shutil.which("gitleaks") is None, reason="these tests run the real gitleaks")
 
@@ -2335,6 +2335,7 @@ def measured(alone, outside, tmp_path):
                          "delete_branch_on_merge": False, "url": "https://example.org/repo"})
     answered(outside, "/branches/main/protection", PROTECTION)
     answered(outside, "/rulesets", [[{"name": "tags", "target": "tag", "enforcement": "active"}]])  # lists come in pages
+    answered(outside, "/rules/branches/main", [[]])
     answered(outside, "/actions/workflows", [{"total_count": 1, "workflows": [
         {"path": ".github/workflows/ci.yml", "state": "active"}]}])
     answered(outside, "/collaborators", [[{"login": "someone", "role_name": "admin"}]])
@@ -2380,6 +2381,7 @@ def test_onboard_measures_with_reads_alone_and_leaves_the_repository_as_it_was(m
     assert made == ["repo view --json url --jq .url"] + [
         f"api repos/owner/name{tail} --hostname github.com" for tail in ("", "/branches/main/protection")] + [
         f"api repos/owner/name/rulesets --hostname github.com{pages}",
+        f"api repos/owner/name/rules/branches/main --hostname github.com{pages}",
         f"label list --repo {address} --limit 1000 --json name"] + [
         f"api repos/owner/name{tail} --hostname github.com{pages}" for tail in (
             "/actions/workflows", "/collaborators", "/keys")] + ["api repos/owner/name/commits/main --hostname github.com"] + [
@@ -2396,7 +2398,7 @@ def test_onboard_measures_with_reads_alone_and_leaves_the_repository_as_it_was(m
             "allow_auto_merge: false", "delete_branch_on_merge: false",
             'rule on main: {"required_status_checks": {"contexts": ["jalon/tests", "jalon/title"], "checks": '
             '[{"context": "jalon/tests", "app_id": null}]}, "enforce_admins": {"enabled": true}}',
-            "rulesets: tags (tag, active)",
+            "rulesets: tags (tag, active)", "rules that apply to main: none",
             "labels held: decision, quick; lacking: parked, none, full",
             "workflows GitHub lists: .github/workflows/ci.yml (active)",
             "collaborators: someone (admin)", "deploy keys: 1",
@@ -2414,7 +2416,10 @@ def test_onboard_measures_with_reads_alone_and_leaves_the_repository_as_it_was(m
             "labels to create: parked, none, full", "hooks to place in .git/hooks: pre-commit, commit-msg",
             "the scope skill: no tracked SKILL.md sits in a folder named scope",
             "the rule on main: required of the three statuses: jalon/tests, jalon/title; not required: jalon/review; "
-            "a pull request is not required",
+            "signed commits are not required; a pull request is not required",
+            "rules that apply and that jalon has not measured: none",
+            'the situation, as the README\'s "What jalon needs of a repository" titles it: '
+            "No rule requires the three statuses",
             "branches deleted on merge: no: a landed head branch stays until it is deleted by hand",
             "[tests]: none proposed; a session reads the repository's own files for its test commands",
             "What this version of jalon does not carry:", "- placing the hooks: each clone places them by hand",
@@ -2462,32 +2467,121 @@ def test_onboard_counts_the_period_since_gives_and_says_where_the_clone_and_gith
             "The two differ, and nothing was fetched: what follows counts the clone's copy.", *months(LANDINGS),
             "landings: 3; merge commits: 1; merge commit of a merged pull request: 1",
             "the scope skill: tracked as skills/scope/SKILL.md",
-            "the rule on main: GitHub gives none; required of the three statuses: none; not required: jalon/tests, "
-            "jalon/title, jalon/review; a pull request is not required"]:
+            "the rule on main: GitHub gives no branch rule; required of the three statuses: none; not required: "
+            "jalon/tests, jalon/title, jalon/review; signed commits are not required; a pull request is not required"]:
         assert line in out, line
     period = next(line for line in out if line.startswith("## The period, from "))
     assert period.startswith(f"## The period, from {since.astimezone(datetime.UTC):%Y-%m-%dT%H:%M:%SZ} to ")
 
 
-@pytest.mark.parametrize("rule, rulesets, said", [
-    ({"required_pull_request_reviews": {"required_approving_review_count": 1}}, [],
-     "a pull request is required, with an approval: GitHub takes the push of an approved head, as jalon's "
-     "decisions/92-landing-under-a-required-pull-request.md says"),
-    ({}, [{"name": "main", "target": "branch", "enforcement": "active"}],
-     "a pull request is not required by the branch rule; the rulesets are not read for it: "
-     "gh api repos/owner/name/rules/branches/main --hostname github.com --paginate gives the rules that apply"),
-    ({}, [{"name": "tags", "target": "tag", "enforcement": "active"}], "a pull request is not required"),
-    ({}, [], "a pull request is not required")])
-def test_onboard_says_of_a_pull_request_what_the_branch_rule_and_the_list_of_rulesets_support(measured, outside, rule,
-                                                                                               rulesets, said):
-    repo, _ = measured
-    answered(outside, "/branches/main/protection", rule)
-    answered(outside, "/rulesets", [rulesets])
+NONE = ("gh: Branch not protected (HTTP 404)", 1)  # GitHub's answer for a branch with no branch rule
+THREE = [{"context": "jalon/tests"}, {"context": "jalon/title"}, {"context": "jalon/review"}]
+TAKEN = ("GitHub takes the push of an approved head, as jalon's decisions/92-landing-under-a-required-pull-request.md "
+         "says")
+RULES = {  # the branch rule, the rules that apply, the line on the rule, the rules not measured, the situation
+    "the branch rule alone": (
+        {"required_pull_request_reviews": {"required_approving_review_count": 1}}, [],
+        "required of the three statuses: none; not required: jalon/tests, jalon/title, jalon/review; signed commits "
+        f"are not required; a pull request is required, with 1 approving review: {TAKEN}",
+        "none", "A pull request and an approval required"),
+    "the rules that apply alone": (
+        NONE, [{"type": "required_status_checks", "parameters": {"required_status_checks": THREE}},
+               {"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "required_linear_history"}],
+        "GitHub gives no branch rule; required of the three statuses: jalon/tests, jalon/title, jalon/review; "
+        "not required: none; signed commits are not required; a pull request is not required",
+        "none", "The three statuses required, and no pull request"),
+    "both": (
+        {"required_status_checks": {"contexts": ["jalon/tests"], "checks": [{"context": "jalon/title", "app_id": None}]},
+         "required_pull_request_reviews": {"required_approving_review_count": 1},
+         "required_signatures": {"enabled": False}},
+        [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "jalon/review"}]}},
+         {"type": "pull_request", "parameters": {"required_approving_review_count": 2, "require_code_owner_review": True,
+                                                 "required_reviewers": [{"minimum_approvals": 1}]}},
+         {"type": "required_signatures"}, {"type": "merge_queue", "parameters": {}}, {"type": "copilot_code_review"},
+         {"type": "merge_queue", "parameters": {}}],
+        "required of the three statuses: jalon/tests, jalon/title, jalon/review; not required: none; signed commits "
+        f"are required; a pull request is required, with 2 approving reviews: {TAKEN}",
+        "required_reviewers, require_code_owner_review, merge_queue, copilot_code_review",
+        "A pull request and an approval required; Signed commits required; Not supported, or not measured"),
+    "neither": (
+        NONE, [],
+        "GitHub gives no branch rule; required of the three statuses: none; not required: jalon/tests, jalon/title, "
+        "jalon/review; signed commits are not required; a pull request is not required",
+        "none", "No rule requires the three statuses"),
+    "jalon's own repository, as GitHub answered on 2026-12-20": (
+        {"required_status_checks": {"strict": False, "contexts": ["jalon/tests", "jalon/title", "jalon/review"],
+                                    "checks": [{**check, "app_id": None} for check in THREE]},
+         "required_signatures": {"enabled": False}, "enforce_admins": {"enabled": True}}, [],
+        "required of the three statuses: jalon/tests, jalon/title, jalon/review; not required: none; signed commits "
+        "are not required; a pull request is not required",
+        "none", "The three statuses required, and no pull request"),
+    "a pull request with no approval asked, by a ruleset": (
+        NONE, [{"type": "pull_request", "parameters": {"required_approving_review_count": 0, "required_reviewers": []}}],
+        "GitHub gives no branch rule; required of the three statuses: none; not required: jalon/tests, jalon/title, "
+        "jalon/review; signed commits are not required; a pull request is required, and the count of approving reviews it asks for is zero",
+        "none", "Not supported, or not measured"),
+    "a count of zero beside a code owner's review and a required reviewer": (
+        NONE, [{"type": "pull_request", "parameters": {
+            "required_approving_review_count": 0, "require_code_owner_review": True,
+            "required_reviewers": [{"minimum_approvals": 1}]}}],
+        "GitHub gives no branch rule; required of the three statuses: none; not required: jalon/tests, jalon/title, "
+        "jalon/review; signed commits are not required; a pull request is required, and the count of approving "
+        "reviews it asks for is zero",
+        "required_reviewers, require_code_owner_review", "Not supported, or not measured"),
+    "a pull request with no approval asked, by the branch rule": (
+        {"required_pull_request_reviews": {"required_approving_review_count": 0},
+         "required_signatures": {"enabled": True}}, [],
+        "required of the three statuses: none; not required: jalon/tests, jalon/title, jalon/review; signed commits "
+        "are required; a pull request is required, and the count of approving reviews it asks for is zero",
+        "none", "Not supported, or not measured; Signed commits required")}
+SITUATION = 'the situation, as the README\'s "What jalon needs of a repository" titles it: '
+
+
+def proposed(repo, outside, rule, applied):
+    """What `jalon onboard` prints for one branch rule and one list of rules that apply."""
+    answered(outside, "/branches/main/protection", *(rule if isinstance(rule, tuple) else (rule,)))
+    answered(outside, "/rules/branches/main", *(applied if isinstance(applied, tuple) else ([applied[:1], applied[1:]],)))
     done = run("jalon", "onboard", cwd=repo)
     assert done.returncode == 0, done.stderr
-    line = next(line for line in done.stdout.splitlines() if line.startswith("the rule on main: "))
-    assert line.endswith("; " + said), line
-    assert "would refuse" not in done.stdout
+    return done.stdout
+
+
+@pytest.mark.parametrize("case", RULES)
+def test_onboard_draws_the_proposal_from_the_branch_rule_and_the_rules_that_apply_together(measured, outside, case):
+    repo, _ = measured
+    rule, applied, line, others, situation = RULES[case]
+    out = proposed(repo, outside, rule, applied).splitlines()
+    assert "rules that apply to main: " + (", ".join(each["type"] for each in applied) or "none") in out
+    assert "the rule on main: " + line in out
+    assert "rules that apply and that jalon has not measured: " + others in out
+    assert SITUATION + situation in out
+    assert "with an approval" not in "\n".join(out) and "no approving review is asked" not in "\n".join(out)
+
+
+def test_onboard_names_each_situation_as_the_readme_titles_it(measured, outside):
+    repo, _ = measured
+    readme = (SRC.parent / "README.md").read_text()
+    section = readme.split("\n## What jalon needs of a repository\n", 1)[1].split("\n## ", 1)[0]
+    named = set()
+    for rule, applied, *_ in RULES.values():
+        named.update(next(line for line in proposed(repo, outside, rule, applied).splitlines()
+                          if line.startswith(SITUATION)).removeprefix(SITUATION).split("; "))
+    assert named == set(re.findall(r"^### (.+)$", section, re.M)) and len(named) == 5
+
+
+@pytest.mark.parametrize("rule, applied, lost", [
+    (("gh: Resource not accessible (HTTP 403)", 1), [], "the branch rule"),
+    ({}, ("gh: Not Found (HTTP 404)", 1), "the rules that apply"),
+    (("gh: Not Found (HTTP 404)", 1), ("gh: Not Found (HTTP 404)", 1), "the branch rule and the rules that apply")])
+def test_onboard_names_no_situation_where_github_refuses_a_read_of_the_rules(measured, outside, rule, applied, lost):
+    repo, _ = measured
+    out = proposed(repo, outside, rule, applied)
+    assert (f"the rule on main: not read: {lost}; so nothing is said of the statuses, of signed commits or of a pull "
+            "request, and no situation is named") in out.splitlines()
+    if isinstance(applied, tuple):
+        assert "rules that apply to main: gh: Not Found (HTTP 404)" in out.splitlines()
+    assert "the situation" not in out and "required of the three statuses" not in out and "not measured" not in out
+    assert "branches deleted on merge: " in out  # the run goes on
 
 
 @pytest.mark.parametrize("case, said", [
@@ -2529,7 +2623,8 @@ def test_onboard_draws_nothing_from_a_read_github_refused(measured, outside):
     assert done.returncode == 0, done.stderr
     out = done.stdout.splitlines()
     assert "rule on main: not read: gh: Resource not accessible (HTTP 403)" in out
-    assert "the rule on main: not read, so nothing is said of the statuses it requires or of a pull request" in out
+    assert ("the rule on main: not read: the branch rule; so nothing is said of the statuses, of signed commits or of a "
+            "pull request, and no situation is named") in out
     assert "main on GitHub: not read: gh: Service Unavailable (HTTP 503)" in out
     assert "The two differ" not in done.stdout and "required of the three statuses" not in done.stdout
 
@@ -2628,7 +2723,8 @@ def test_onboard_says_not_given_and_not_read_where_github_does_not_answer(measur
     for line in ["merge methods: merge_commit not given, squash_merge not given, rebase_merge not given",
                  "allow_auto_merge: not given", "delete_branch_on_merge: not given",
                  "rule on main: not read: gh: Not Found (HTTP 404)",
-                 "the rule on main: not read, so nothing is said of the statuses it requires or of a pull request",
+                 "the rule on main: not read: the branch rule; so nothing is said of the statuses, of signed commits "
+                 "or of a pull request, and no situation is named",
                  "branches deleted on merge: not given"]:
         assert line in out, line
 

@@ -232,24 +232,166 @@ Its limits:
 - GitHub keeps the merge button on a pull request's page, since a repository
   must allow one merge method. A merge made there is a commit GitHub writes,
   not git in the clone;
-- it relies on two settings of the repository. The branch rule requires the
-  statuses. And the repository deletes branches on merge: where it does not,
-  the head branch stays until it is deleted by hand;
-- where a rule requires a pull request and an approval, the push is still
-  how a change lands, as
-  [decision 92](decisions/92-landing-under-a-required-pull-request.md) rules
-  from the runs of 2026-12-19 on private repositories of a personal account
-  and of an organisation, one run of each step. Four things follow. The push
-  needs an approval GitHub counts, a second account's or one left by a
-  workflow the repository's owner allows: without one GitHub refuses it, and
-  jalon lands nothing there. An unsigned head is refused where a rule
-  requires signed commits: the head is signed before it is tested, and
-  `jalon land` signs nothing. GitHub's approval is not tied to one commit: it
-  outlived a rebase that kept the diff, so the commit an approval was given
-  for is stated by the comment `jalon status review` writes and by nothing of
-  GitHub's. And a rule's allowed merge methods do not refuse a pushed head.
-  Not measured: an approval by a second account, a rule with required
-  reviewers or code owners, a merge queue, a signed head.
+- the settings of a repository it relies on, and what GitHub answers to
+  the push where a rule requires less than the three statuses or more, a
+  pull request and an approval or signed commits among them, are told in
+  "What jalon needs of a repository".
+
+## What jalon needs of a repository
+
+This section gathers, situation by situation, what a repository on GitHub
+has to set for jalon's gate to hold. The three statuses are `jalon/tests`,
+`jalon/title` and `jalon/review`. In every situation a change lands the same
+way: `jalon land` pushes the pull request's head commit to the default
+branch.
+
+A rule on the default branch is set on GitHub either as a branch rule or as
+a ruleset, of the repository or of its organisation. What matters is what
+the rules that apply to the default branch require, together. `jalon
+onboard` reads both, the branch rule and the rules that apply, and names
+which entry of this section the repository is in, by the entry's title (see
+"Measuring a repository"). It does not say whether the account that runs it
+may bypass a ruleset.
+
+A landing relies on two settings of the repository. A rule requires the
+three statuses. And the repository deletes branches on merge: where it does
+not, the head branch stays until it is deleted by hand.
+
+### No rule requires the three statuses
+
+The repository sets no rule on its default branch, or a rule that requires
+none of the three statuses or only some of them, and no pull request.
+
+GitHub refuses nothing for a status no rule requires, and `jalon land` reads
+none of the three statuses: it lands a head that lacks one. Not measured: no
+run of `jalon land` is recorded here on a repository of GitHub's with no
+rule, or with a rule that requires some of the three.
+
+For each status no rule requires, the gate rests on the author's side alone:
+the three hooks placed in the clone, and jalon's commands run in their
+order. A status a rule does require is still GitHub's to require. The three
+statuses and the comments are still posted, and remain the record.
+
+### The three statuses required, and no pull request
+
+The repository sets a rule on the default branch that requires the three
+statuses and no pull request. jalon's own repository has it, as a branch
+rule that takes the statuses from any source and binds administrators too.
+
+GitHub refused the push of a commit that carried none of the three statuses,
+with the words "3 of 3 required status checks are expected", and accepted
+the push of a head that carried the three. It then showed the pull request
+as merged, with the head itself as its merge commit. Measured on 2026-11-29
+on a private repository of a personal account, under a branch rule: the runs
+are listed under "What the merge gate enforces". Measured again on
+2026-12-19 on a private repository of an organisation, under a ruleset, one
+run of each step: [its case 1](https://github.com/picosam/jalon/issues/81#issuecomment-7871229550).
+A commit that carries some of the three and not all: not measured.
+
+The gate rests on GitHub's refusal of a commit that does not carry the three
+statuses. Where the rule accepts them from any source, as in both runs,
+GitHub does not check who posted them.
+
+A rule may instead bind a required check to one app, and `jalon onboard`
+does not read that binding. Measured for a check other than the three: on
+2026-12-19, on
+[a private repository of an organisation](https://github.com/picosam/jalon/issues/81#issuecomment-7865985621),
+a check bound to an app had run on each of 20 pushed heads before the push,
+and the rule that requires it read `pass` on each. One of the three statuses
+bound to an app, where `jalon status` posts them as the account that runs
+it: not measured.
+
+### A pull request and an approval required
+
+The repository sets a rule that requires a pull request and a count of
+approving reviews of one or more. `jalon onboard` names this entry whatever
+statuses are required with them, and its proposal says which are. In the
+organisation's run of a workflow's approval, below, the rule required the
+three statuses and one check of a workflow's; in the personal account's,
+that check and none of the three; and on the repository read for the
+bypass, one check bound to an app and none of the three. For a status no
+rule requires, what "No rule requires the three statuses" says of it holds
+here too.
+
+The push is still how a change lands, as
+[decision 92](decisions/92-landing-under-a-required-pull-request.md) rules
+from the runs of 2026-12-19 on private repositories of
+[a personal account](https://github.com/picosam/jalon/issues/81#issuecomment-7866456952)
+and of [an organisation](https://github.com/picosam/jalon/issues/81#issuecomment-7871229550),
+one run of each step. The push needs an approval GitHub counts: without one
+GitHub refused it in both, with the words "New changes require approval from
+someone other than the last pusher.", and jalon lands nothing there. So the
+gate rests there on GitHub's refusal of a head with no approval it counts,
+beside what it requires of statuses. What follows depends on where the
+approval comes from, and on whether the rule binds the account that pushes:
+
+1. The approval is a second account's. Not measured.
+2. The approval is left by a workflow the repository's owner allows. The
+   repository, or its organisation, has to let workflows approve pull
+   requests (the setting `can_approve_pull_request_reviews`); a new
+   repository of a personal account has it off. Measured on 2026-12-19, in
+   the two runs linked above (the organisation's, in its cases 2 to 4):
+   GitHub accepted the push of the approved head and showed the pull request
+   as merged, with the head as its merge commit. The review names the
+   workflow's account, so no person's approval is attested by it. jalon
+   ships no such workflow.
+3. The account that pushes may bypass the rule. Read on 2026-12-19 on
+   [a private repository of an organisation](https://github.com/picosam/jalon/issues/81#issuecomment-7865985621):
+   GitHub judged each of 21 landings `bypass`, 20 of them a pushed head and
+   one a squash GitHub made, the rule that requires a pull request reading
+   `fail` on each, and none of the 21 pull requests holding a review. The
+   bypass covered the ruleset that held that rule and no other: a required
+   check bound to an app, in a second ruleset the account could not bypass,
+   read `pass` on each of the 21, and had run on each of the 20 pushed heads
+   before the push. So a rule the account may bypass refuses it
+   nothing, and for that rule the gate rests on the author's side, as under
+   "No rule requires the three statuses"; a rule it may not bypass still
+   binds it.
+
+GitHub's approval is not tied to one commit: it outlived a rebase that kept
+the diff. So the commit an approval was given for is stated by the comment
+`jalon status review` writes, and by nothing of GitHub's. The three statuses
+do not outlive a rebase: GitHub reads a required status on the commit
+pushed. And a rule's allowed merge methods do not refuse a pushed head: a
+rule that allowed squash merges only accepted it. Both measured on
+2026-12-19 on the organisation's repository, in the run linked above (the
+rebase in its cases 3 and 4).
+
+### Signed commits required
+
+The repository sets a rule that requires signed commits, beside any of the
+rules above.
+
+GitHub refuses the push of an unsigned head, with the words "Commits must
+have verified signatures.". Measured on 2026-12-19 on a private repository
+of an organisation, one run: [its case 5](https://github.com/picosam/jalon/issues/81#issuecomment-7871229550).
+A signed head: not measured.
+
+The gate rests there on GitHub's refusal of an unsigned head. The statuses
+sit on the commit that was tested, and `jalon land` signs nothing: the
+author signs the head before it is tested.
+
+### Not supported, or not measured
+
+Not supported: GitHub's own merge of the pull request, by its button. A
+merge made there is a commit GitHub writes, not the commit that was tested,
+and decision 92 did not take it. It is not measured either under a rule that
+requires an approval, by any merge method: the one squash GitHub made among
+the 21 landings above was judged `bypass`, on a pull request with no review.
+
+Not measured: an approval by a second account; a rule with required
+reviewers or a code owner's review; a rule that requires a pull request
+with a count of approving reviews of zero; a signed head under a rule that
+requires signed commits; a review left by a code-review app, counted as an
+approval; one of the three statuses bound to one app; a commit that carries
+some of the statuses a rule requires and not all; a merge queue; and a plan
+of GitHub's that cannot set a rule.
+
+`jalon onboard` names this entry where a rule requires a pull request and
+the count of approving reviews it asks for is zero, whatever required
+reviewers or code owner's review the rule holds beside that count, and where
+a rule that applies is of a type this section holds no measurement for; it
+prints each such type.
 
 ## Starting an issue's work
 
@@ -945,6 +1087,7 @@ order, `<address>` being what the first prints and `<path>` that address's
     gh api <path> --hostname <host>
     gh api <path>/branches/<default branch>/protection --hostname <host>
     gh api <path>/rulesets --hostname <host> --paginate --slurp
+    gh api <path>/rules/branches/<default branch> --hostname <host> --paginate --slurp
     gh label list --repo <address> --limit 1000 --json name
     gh api <path>/actions/workflows --hostname <host> --paginate --slurp
     gh api <path>/collaborators --hostname <host> --paginate --slurp
@@ -975,15 +1118,19 @@ What it prints, in five parts:
   GitHub's answer leaves it out, as it does for an account that may not push. Then the rule on its
   default branch as GitHub gives it, without its addresses, or GitHub's words
   where it gives none; its rulesets, each with its target and enforcement;
+  the rules that apply to its default branch, those of every ruleset that
+  applies and no branch rule, each by its type;
   which of the labels `decision`, `parked`, `none`, `quick` and `full` it
   holds and which it lacks; the workflows GitHub lists, each with its state;
   the collaborators, each with its role; and the number of deploy keys. Where
-  GitHub refuses the read of the rule, the rulesets, the workflows, the
-  collaborators, the deploy keys or the branch's commit, its words stand in
-  the answer's place and the run goes on; a refusal of any other read stops
-  the run. Only GitHub's "Branch not protected" is read as a branch with no
-  rule: after any other refusal the rule is "not read", and the proposal says
-  nothing of what it requires.
+  GitHub refuses the read of the rule, the rulesets, the rules that apply,
+  the workflows, the collaborators, the deploy keys or the branch's commit,
+  its words stand in the answer's place and the run goes on; a refusal of
+  any other read stops the run. Only GitHub's "Branch not protected" is read
+  as a branch with no branch rule: after any other refusal the branch rule
+  is "not read". Where the branch rule or the rules that apply are not read,
+  the proposal says which, says nothing of what the branch requires, and
+  names no situation.
 - **This clone and this machine**: the hooks folder as `git rev-parse
   --git-path hooks` gives it, `core.hooksPath` where it is set, and which of
   `pre-push`, `pre-commit` and `commit-msg` that folder holds as executable
@@ -1022,10 +1169,18 @@ What it prints, in five parts:
 - **The proposal**, built from the reads above and nothing else: the labels
   to create; the hooks to place; whether a tracked `SKILL.md` sits in a
   folder named `scope`; which of `jalon/tests`, `jalon/title` and
-  `jalon/review` the rule on the default branch requires, and whether it
-  requires a pull request; whether the repository deletes branches on merge
-  (the two settings "What the merge gate enforces" says a landing relies
-  on); the draft's `[commits]` table, where one was given; that it proposes
+  `jalon/review` the default branch requires, whether it requires signed
+  commits, and whether it requires a pull request, with the count of
+  approving reviews asked, zero included, in which a rule's required
+  reviewers and a code owner's review are not counted: each drawn from
+  the branch rule and the rules that apply together, so that a thing is
+  required where either requires it, and the reviews asked are the larger
+  of the two counts; the rules that apply and that jalon has not measured,
+  each by its type, a rule's required reviewers and a code owner's review
+  among them; the repository's situation, by the title of each entry of
+  "What jalon needs of a repository" it is in; whether the repository
+  deletes branches on merge (that section says which two settings a landing
+  relies on); the draft's `[commits]` table, where one was given; that it proposes
   no `[tests]`, which a session reads from the repository's own files; and
   one fixed list of what this version of jalon does not carry: placing the
   hooks, a landing with no pull request, a type that takes no scope, a check
@@ -1052,16 +1207,17 @@ Its limits:
 - it applies nothing: no label is created, no hook placed, no file written;
 - it does not read how the repository's own tools land a change, nor its
   test commands: a session reads those by hand;
-- a ruleset is printed and proposed for nothing: the proposal reads the branch
-  rule alone. Where GitHub lists a ruleset whose target is a branch and the
-  branch rule requires no pull request, the proposal says that the branch
-  rule requires none and that the rulesets are not read for it, and names
-  `gh api <path>/rules/branches/<default branch> --hostname <host> --paginate`,
-  which gives the rules that apply to the branch, those of rulesets included,
-  on the host measured and every page of them. `jalon onboard` does not run
-  it, and says nothing of the statuses a ruleset requires. Where the branch
-  rule holds required reviews, the proposal says "with an approval" whatever
-  the count of approving reviews it asks for, zero included;
+- of the branch rule and of the rules that apply, the proposal reads the
+  required statuses, signed commits, a pull request and its approving
+  reviews. What else a branch rule holds, who may push or a code owner's
+  review among it, is printed in the first part as GitHub gives it and
+  proposed for nothing, and so is the app a rule binds a required status
+  to;
+- it does not read who may bypass a ruleset: it names the situation the
+  rules describe, and does not say whether they bind the account that runs
+  it;
+- it does not say which rule that applies is the organisation's and which
+  the repository's;
 - the tracked files are those of the checkout's index, not of the default
   branch;
 - a repository of 1,000 labels or 10,000 merged pull requests is not
@@ -1072,7 +1228,12 @@ Its limits:
   on GitHub's `enterprise` plan, by an account with the `admin` role on it.
   Every read was answered and the five parts were printed. The list of
   rulesets held the organisation's own beside the repository's, and the
-  command does not say which is which;
+  command does not say which is which. That run predates the read of the
+  rules that apply, which the command has made on one repository since, this
+  one, on 2026-12-20: GitHub gave `[]`, its rule being a branch rule, and
+  the proposal named "The three statuses required, and no pull request". On
+  a repository whose rules are rulesets the read was made by hand, three
+  times, on 2026-12-19, and not by the command;
 - it was not measured on a plan that cannot set a branch rule, nor on a
   repository of an organisation read by an account without the `admin` role.
 

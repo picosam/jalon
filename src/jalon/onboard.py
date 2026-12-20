@@ -24,6 +24,14 @@ from .status import _api
 LABELS = ("decision", "parked", "none", "quick", "full")
 STATUSES = ("jalon/tests", "jalon/title", "jalon/review")
 RULED = "decisions/92-landing-under-a-required-pull-request.md"  # a push where a rule requires a pull request
+SECTION = "What jalon needs of a repository"  # the README's section, and its entries as it titles them
+NO_RULE = "No rule requires the three statuses"
+STATUSES_ALONE = "The three statuses required, and no pull request"
+APPROVAL = "A pull request and an approval required"
+SIGNED = "Signed commits required"
+UNMEASURED = "Not supported, or not measured"
+MEASURED = {"required_status_checks", "pull_request", "required_signatures", "deletion", "non_fast_forward",
+            "required_linear_history"}  # the rule types the runs that section links were made under
 INSTRUCTIONS = re.compile(r"(^|/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$|^\.(claude|agents|codex)/")
 FULL = {"labels": 1000, "merged pull requests": 10000}  # a list that comes back this long is not all read: refused
 UTC = datetime.UTC
@@ -136,6 +144,9 @@ def onboard(since: str | None = None, draft: Path | None = None) -> None:
     rulesets, why = listed("/rulesets")
     print("rulesets: " + (why if rulesets is None else _names(
         f"{each.get('name')} ({each.get('target')}, {each.get('enforcement')})" for each in rulesets)))
+    applied, why = listed(f"/rules/branches/{default}")  # the rules of every ruleset that applies; no branch rule
+    print(f"rules that apply to {default}: " + (why if applied is None else _names(
+        each.get("type") for each in applied)))
     held = {label["name"] for label in whole("labels", _gh(
         "label", "list", "--repo", repo, "--limit", str(FULL["labels"]), "--json", "name", env=_here()))}
     labels = [label for label in LABELS if label not in held]
@@ -226,16 +237,39 @@ def onboard(since: str | None = None, draft: Path | None = None) -> None:
                                  "no tracked SKILL.md sits in a folder named scope"))
     checks = (rule or {}).get("required_status_checks") or {}
     required = set(checks.get("contexts") or []) | {check.get("context") for check in checks.get("checks") or []}
-    print(f"the rule on {default}: " + (
-        "not read, so nothing is said of the statuses it requires or of a pull request" if unread else
-        ("GitHub gives none; " if rule is None else "")
-        + f"required of the three statuses: {_names(name for name in STATUSES if name in required)}; "
-        f"not required: {_names(name for name in STATUSES if name not in required)}; a pull request is "
-        + (f"required, with an approval: GitHub takes the push of an approved head, as jalon's {RULED} says"
-           if (rule or {}).get("required_pull_request_reviews") else
-           f"not required by the branch rule; the rulesets are not read for it: gh api {path}/rules/branches/{default} "
-           f"--hostname {host} --paginate gives the rules that apply"
-           if any(each.get("target") == "branch" for each in rulesets or []) else "not required")))
+    reviews = (rule or {}).get("required_pull_request_reviews")
+    pull, approvals = reviews is not None, (reviews or {}).get("required_approving_review_count") or 0
+    signed = bool(((rule or {}).get("required_signatures") or {}).get("enabled"))
+    others: list[str] = []  # what applies and the README's section holds no measurement for
+    for each in applied or []:
+        kind, asked = each.get("type"), each.get("parameters") or {}
+        if kind == "required_status_checks":
+            required |= {check.get("context") for check in asked.get("required_status_checks") or []}
+        elif kind == "pull_request":
+            pull, approvals = True, max(approvals, asked.get("required_approving_review_count") or 0)
+            others += [name for name in ("required_reviewers", "require_code_owner_review") if asked.get(name)]
+        elif kind == "required_signatures":
+            signed = True
+        elif kind not in MEASURED:
+            others.append(str(kind))
+    lost = [name for name, gone in (("the branch rule", unread), ("the rules that apply", applied is None)) if gone]
+    if lost:
+        print(f"the rule on {default}: not read: {' and '.join(lost)}; so nothing is said of the statuses, of signed "
+              "commits or of a pull request, and no situation is named")
+    else:
+        print(f"the rule on {default}: " + ("GitHub gives no branch rule; " if rule is None else "")
+              + f"required of the three statuses: {_names(name for name in STATUSES if name in required)}; "
+              f"not required: {_names(name for name in STATUSES if name not in required)}; signed commits are "
+              f"{'required' if signed else 'not required'}; a pull request is " + (
+                  "not required" if not pull else
+                  "required, and the count of approving reviews it asks for is zero" if not approvals else
+                  f"required, with {approvals} approving review{'s' * (approvals > 1)}: GitHub takes the push of an "
+                  f"approved head, as jalon's {RULED} says"))
+        print(f"rules that apply and that jalon has not measured: {_names(dict.fromkeys(others))}")
+        named = [APPROVAL if approvals else UNMEASURED if pull else
+                 STATUSES_ALONE if required.issuperset(STATUSES) else NO_RULE] + [SIGNED] * signed
+        print(f'the situation, as the README\'s "{SECTION}" titles it: '
+              + "; ".join(dict.fromkeys(named + [UNMEASURED] * bool(others))))
     print("branches deleted on merge: " + given("delete_branch_on_merge", "yes",
                                                 "no: a landed head branch stays until it is deleted by hand"))
     if table is None:
