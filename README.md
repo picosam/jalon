@@ -537,9 +537,31 @@ the pushed commit after its fetch, and its line says "landed" in place of
 `jalon land` then prints one line, the head commit landed on the base branch
 and `jalon finish`'s line, and exits 0. Where `jalon finish` refuses, the
 head is on the base branch and the clone is not tidied: it says so, the
-landing first and then why, and exits 1; `jalon finish <n>` is then run by
-hand once it can be. That line does not begin with `refused:`, which reads
-as nothing having changed.
+landing first, then why, then the command to run once the cause is gone,
+`jalon finish <n>`, and exits 3. That line does not begin with `refused:`,
+which reads as nothing having changed.
+
+So its exit code says what happened to the base branch:
+
+| Exit code | The head | The clone |
+|---|---|---|
+| 0 | on the base branch | tidied |
+| 1 | not pushed, or git gave its push as failed | as it was, but for the fetch |
+| 3 | on the base branch | not tidied: `jalon finish <n>` is still to run |
+
+With a linked worktree, two shapes give a 3 at every landing: run in the
+checkout that holds the pull request's branch while another holds the base
+branch, `git switch <base>` is refused; run in the checkout that holds the
+base branch while another holds the pull request's branch, `git branch -D`
+is. The other checkout is left as it was. Two steps finish it, once GitHub
+shows the pull request as merged:
+
+1. in the checkout that holds the pull request's branch, `git switch
+   --detach`, which leaves its files as they are;
+2. `jalon finish <n>`, in the checkout the landing was run in.
+
+In the first shape the base branch in the other checkout stays where it was,
+until it is brought to the remote's commit there.
 
 It posts no status, writes no comment, and runs no merge, release or squash.
 

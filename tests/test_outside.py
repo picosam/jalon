@@ -1878,11 +1878,58 @@ def test_land_says_the_head_landed_where_jalon_finish_refuses(repo, outside, pri
     run("git", "reset", "-q", "--hard", "HEAD~1", cwd=repo)  # the branch was squashed and pushed from elsewhere
     old = branch(repo, "7-work")
     done = run("jalon", "land", "7", cwd=repo)
-    assert (done.returncode, done.stdout) == (1, "")
+    assert (done.returncode, done.stdout) == (3, "")
     assert done.stderr.splitlines()[-1] == (f"jalon: landed {head} on main; the clone is not tidied: branch 7-work is "
-                                            f"at {old}, not at pull request 7's head {head}: nothing is changed")
+                                            f"at {old}, not at pull request 7's head {head}: nothing is changed; once "
+                                            "the cause is gone, run jalon finish 7")
     assert remote_tip(repo) == [head] and branch(repo, "7-work") == old
     assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
+
+
+def checkout(at):
+    """What a checkout holds: where its HEAD is, the commit, and what differs from it."""
+    return [run("git", *args, cwd=at).stdout for args in (("symbolic-ref", "-q", "HEAD"), ("rev-parse", "HEAD"),
+                                                          ("status", "--porcelain"))]
+
+
+@pytest.mark.parametrize("held", ["the base branch", "the pull request's branch"])
+def test_land_exits_3_where_another_checkout_holds_a_branch_and_finish_then_tidies(repo, outside, private_list,
+                                                                                  tmp_path, held):
+    head = landing(outside, repo)
+    github(outside, repo)
+    other = tmp_path / "other"
+    assert run("git", "switch", "-q", "main", cwd=repo).returncode == 0
+    assert run("git", "worktree", "add", "-q", other, "7-work", cwd=repo).returncode == 0
+    here, there = (other, repo) if held == "the base branch" else (repo, other)
+    unfinished = there / "unfinished.txt"
+    unfinished.write_text("not committed\n")
+    before = checkout(there)
+    done = run("jalon", "land", "7", cwd=here)
+    assert (done.returncode, done.stdout) == (3, "")
+    refused = "git switch main:" if held == "the base branch" else "git branch -D 7-work:"
+    said = done.stderr[done.stderr.index("jalon: landed "):]
+    assert said.startswith(f"jalon: landed {head} on main; the clone is not tidied: {refused}")
+    assert "used by worktree" in said and said.endswith("; once the cause is gone, run jalon finish 7\n")
+    assert remote_tip(repo) == [head] and branch(repo, "7-work") == head
+    assert checkout(there) == before and unfinished.read_text() == "not committed\n"
+    # The README's two steps: free the branch where it is checked out, then finish where the landing was run.
+    assert run("git", "switch", "-q", "--detach", cwd=other).returncode == 0
+    finished = run("jalon", "finish", "7", cwd=here)
+    assert finished.returncode == 0, finished.stderr
+    assert branch(repo, "7-work") == "" and unfinished.read_text() == "not committed\n"
+
+
+def test_land_says_on_one_line_why_the_clone_is_not_tidied_where_git_says_it_on_several(repo, outside, private_list):
+    head = landing(outside, repo)
+    assert run("git", "switch", "-q", "main", cwd=repo).returncode == 0
+    (repo / "work.txt").write_text("not committed\n")  # the head brings a file of that name
+    done = run("jalon", "land", "7", cwd=repo)
+    assert (done.returncode, done.stdout) == (3, "")
+    said = done.stderr.splitlines()[-1]
+    assert said.startswith(f"jalon: landed {head} on main; the clone is not tidied: git merge --ff-only ")
+    assert "untracked working tree files would be overwritten" in said
+    assert said.endswith("; once the cause is gone, run jalon finish 7")
+    assert remote_tip(repo) == [head] and (repo / "work.txt").read_text() == "not committed\n"
 
 
 
@@ -1893,9 +1940,10 @@ def test_land_keeps_a_branch_at_a_newer_commit_than_the_one_it_pushed(repo, outs
     finishing = outside / f"pr-view--json-{FIELDS}.out"  # GitHub's second answer gives the newer head
     finishing.write_text(finishing.read_text().replace(head, newer))
     done = run("jalon", "land", "7", cwd=repo)
-    assert (done.returncode, done.stdout) == (1, "")
+    assert (done.returncode, done.stdout) == (3, "")
     assert done.stderr.splitlines()[-1] == (f"jalon: landed {head} on main; the clone is not tidied: branch 7-work is "
-                                            f"at {newer}, not at pull request 7's head {head}: nothing is changed")
+                                            f"at {newer}, not at pull request 7's head {head}: nothing is changed; once "
+                                            "the cause is gone, run jalon finish 7")
     assert remote_tip(repo) == [head] and branch(repo, "7-work") == newer
 
 

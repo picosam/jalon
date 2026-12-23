@@ -25,8 +25,9 @@ STATUSES = ("jalon/tests", "jalon/title", "jalon/review")
 
 
 def land(number: int, expected: str | None = None, statuses: bool = True) -> int:
-    """Land pull request `number`: 0 once its head is on the base branch and its work is finished here. With
-    `expected`, a head that is not that commit refuses. Without `statuses`, the head's statuses are not read."""
+    """Land pull request `number`: 0 once its head is on the base branch and its work is finished here, 3 where the
+    head is on the base branch and `jalon finish` refused. With `expected`, a head that is not that commit refuses.
+    Without `statuses`, the head's statuses are not read."""
     repo = _repository()
     pull = json.loads(_gh("pr", "view", str(number), "--repo", repo, "--json", "state,headRefOid,baseRefName",
                           env=_here()))
@@ -62,7 +63,9 @@ def land(number: int, expected: str | None = None, statuses: bool = True) -> int
     try:
         done = finish(number, pushed=head)
     except Refused as refusal:
-        print(f"jalon: landed {head} on {base}; the clone is not tidied: {refusal}", file=sys.stderr)
-        return 1
+        why = " ".join(line.strip() for line in str(refusal).splitlines())  # git can give its reason on several
+        print(f"jalon: landed {head} on {base}; the clone is not tidied: {why}; once the cause is gone, run "
+              f"jalon finish {number}", file=sys.stderr)
+        return 3  # not a refusal's 1: the head has landed; nor argparse's 2
     print(f"landed {head} on {base}; {done}")
     return 0
