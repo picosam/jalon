@@ -290,20 +290,40 @@ on a private repository of a personal account, under a branch rule: the runs
 are listed under "What the merge gate enforces". Measured again on
 2026-12-19 on a private repository of an organisation, under a ruleset, one
 run of each step: [its case 1](https://github.com/picosam/jalon/issues/81#issuecomment-7871229550).
-A commit that carries some of the three and not all: not measured.
+A commit that carried two of the three and not `jalon/tests` was refused
+too, on 2026-12-23, in the runs linked below.
 
 The gate rests on GitHub's refusal of a commit that does not carry the three
 statuses. Where the rule accepts them from any source, as in both runs,
 GitHub does not check who posted them.
 
 A rule may instead bind a required check to one app, and `jalon onboard`
-does not read that binding. Measured for a check other than the three: on
-2026-12-19, on
-[a private repository of an organisation](https://github.com/picosam/jalon/issues/81#issuecomment-7865985621),
+does not read that binding. When measured for a check other than the three,
+on 2026-12-19 on [a private repository of an
+organisation](https://github.com/picosam/jalon/issues/81#issuecomment-7865985621),
 a check bound to an app had run on each of 20 pushed heads before the push,
-and the rule that requires it read `pass` on each. One of the three statuses
-bound to an app, where `jalon status` posts them as the account that runs
-it: not measured.
+and the rule that requires it read `pass` on each.
+
+The three statuses themselves were measured on 2026-12-23 on [a private
+repository of a personal
+account](https://github.com/picosam/jalon/issues/81#issuecomment-7990016899),
+under a ruleset that binds each status to GitHub Actions, with one run of
+each case:
+
+- GitHub refused a push while any one of the three statuses came only from
+  the account that wrote the commit, and accepted the push once GitHub
+  Actions had posted all three. Because `jalon status` posts as the account
+  that runs it, its statuses do not satisfy such a rule.
+- The newest status under each name decides, whoever posted it. A later
+  `failure` from the account that wrote the commit blocked the push, and a
+  later `success` from that account did not let the push through.
+- The rule names the app and not the workflow. A workflow that the commit's
+  author added on that commit's own branch posted the three statuses without
+  checking anything, and the push was accepted. Binding the rule to GitHub
+  Actions therefore does not keep out an account that can push a workflow.
+
+The same account wrote the commits and administered the rule. An app whose
+key the author cannot use has not been measured.
 
 ### A pull request and an approval required
 
@@ -387,9 +407,8 @@ Not measured: an approval by a second account; a rule with required
 reviewers or a code owner's review; a rule that requires a pull request
 with a count of approving reviews of zero; a signed head under a rule that
 requires signed commits; a review left by a code-review app, counted as an
-approval; one of the three statuses bound to one app; a commit that carries
-some of the statuses a rule requires and not all; a merge queue; and a plan
-of GitHub's that cannot set a rule.
+approval; the three statuses bound to an app whose key the author cannot
+use; a merge queue; and a plan of GitHub's that cannot set a rule.
 
 `jalon onboard` names this entry where a rule requires a pull request and
 the count of approving reviews it asks for is zero, whatever required
@@ -905,6 +924,16 @@ commit, the newest first, each with its `context`, `state`, `description`,
     gh api repos/<owner>/<name>/commits/<sha>/statuses
     gh api --paginate repos/<owner>/<name>/issues/<n>/comments
     gh api --paginate repos/<owner>/<name>/issues/<issue>/comments
+
+The first command can return an empty list for a commit that did land
+through a pull request. On 2026-12-23, it returned an empty list for
+`cfda74a` in this repository, even though pull request 103 records that
+commit as its `merge_commit_sha`, and it did not do so for the seven other
+landings tried. An empty list therefore does not show that no pull request
+held the commit. A search for a pull request that names the full commit id
+found that pull request:
+
+    gh api -X GET search/issues -f q="repo:<owner>/<name> type:pr <sha>" --jq '.items[].number'
 
 The description of each status, as its command posts it. `jalon/tests`, at
 `success` and at `failure`:
