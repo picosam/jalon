@@ -2,7 +2,7 @@
 
 jalon carries a piece of work from a scoped GitHub issue to a merged, deployed
 change. GitHub is the record and the gate; jalon is thin commands over `gh`
-and git, and one skill.
+and git, and two skills.
 
 It needs Python 3.15, `gh`, git and gitleaks, and has no other dependency;
 `jalon review` also needs the Codex CLI.
@@ -21,6 +21,7 @@ could land after a newer status for the same commit and context.
 | Piece | What it does |
 |---|---|
 | `skills/scope/` | The `scope` skill: narrows a conversation to one issue an agent can pick up, with nine sections, a checkable "Done when" and a review depth. |
+| `skills/land/` | The `land` skill: tells an agent how a change reaches the default branch: the hooks, the pull request, its statuses, its review, the landing and what follows it. A project copies it unedited. It grants no permission. Each step that needs one (for example, landing with no review or landing with a failed test status) applies only where the project's own instruction file grants it, with who granted it and the date. Where the file holds no such grant, the agent stops at the open pull request and asks. It names no project's value: the reviewer, the pinned version and the like are read from the project's own files. |
 | `jalon park file` | Files one issue, after checking the nine sections. The check catches a forgotten section or "Done when" line; it is not a guard against hidden or oddly formatted text, and a person approves every issue before it is filed. Without `--repo` it files into the checkout's repository, host included, read with `GH_REPO` left out. |
 | `jalon park close` | Records a decision GitHub shows closed as completed: its record in `decisions/` at the top of the checkout, with one line in `decisions/index.jsonl`. It refuses an open issue and changes nothing on GitHub. A decision it replaces loses its record through `git rm` on `decisions/<number>-*.md`, whose own lines say what was removed; a removal is left staged, and if git refuses, jalon stops and writes no record. A close that finds a record (or its `.part` file) or a line already there for the decision refuses and names it; a person reconciles it with git. With `--repo`, the repository the issue was closed in, it refuses one that is not the checkout's. A line of the index whose link names another repository refuses, but for a link naming a former name of the repository, which passes where GitHub resolves it to this repository (`gh api repos/<owner>/<name>`); a link that resolves elsewhere or not at all still refuses. |
 | `jalon leak text\|dir\|commits` | Refuses a text, a folder or a range of commits that holds a secret or a name on the machine's private list. In a folder: every text file's content, every file name and link target. In commits: the objects a push of them would send, each read whole as git stores it, with no patch in between: each new file, every path of each commit, and each commit's or tag's own text. A file that is not text is named in the output as not read. |
