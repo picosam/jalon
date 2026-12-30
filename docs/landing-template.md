@@ -49,8 +49,8 @@ then its values. The skill holds the steps.
 
 ## The default branch
 
-- The rule and the rulesets that apply: `<as jalon onboard prints them, less
-  what may not be public here>`
+- The rule and the rulesets that apply: `<the rule, then each rule that
+  applies with the ruleset it comes from, less what may not be public here>`
 - What GitHub enforces: `<which statuses, what else, and who may bypass it>`
 - What rests on procedure: `<the rest>`
 

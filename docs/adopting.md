@@ -26,8 +26,11 @@ list too: README, ["The private list"](../README.md#the-private-list).
   `gh repo view --json visibility` agrees.
 - The protections the repository has are kept.
 - The local landing file records the rule on the default branch and the
-  rulesets that apply to it, as `jalon onboard` prints them. In a public
-  repository it records only what may be public.
+  rulesets that apply to it. `jalon onboard` prints the rule, the rulesets,
+  and, apart, the types of the rules that apply: it does not say which
+  ruleset a rule comes from. A repository with more than one ruleset reads
+  that on GitHub. In a public repository the file records only what may be
+  public.
 - The same file tells what GitHub enforces from what rests on procedure:
   which of `jalon/tests`, `jalon/title` and `jalon/review` a rule requires,
   what else a rule requires, and who may bypass it, which `jalon onboard`
@@ -276,8 +279,9 @@ that quotes them is posted by the account that ran the command. What is
 missing is an approval left by the approver's own account, another than the
 author's, for that commit.
 
-- **Data commit**: the words are quoted by hand, in a comment on the commit.
-  No command checks that they were given for it.
+- **Data commit**: the approval is recorded by hand, in the form the
+  repository's grant sets: a comment on the commit that quotes the words, for
+  example. No command checks that it was given for that commit.
 
 ### 4. The commit
 
