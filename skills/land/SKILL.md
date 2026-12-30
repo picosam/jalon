@@ -66,6 +66,19 @@ hook removes that hook.
    `jalon status tests <n>`, then `jalon status title <n>`.
 3. The review and the landing each wait for their grant, below.
 
+The description names the current head and links each record posted for it:
+each test run, each review round, each reply. Where a record is absent, it
+says which holds: the step was left out under a grant, it failed, it is
+pending, or it ran and its record could not be posted or read. It says what
+stays unverified. Bring it up to date when the head changes and after each
+test or review result, before the landing is asked:
+
+    gh pr edit <n> --repo "$repo" --body-file <file>
+
+This replaces the whole body, so the file still opens with the line
+`Closes #<issue>` that `jalon open` wrote. It is sent by hand: the last
+paragraph of this section applies to it.
+
 The tests that judge a pull request are the default branch's `[tests]`: one
 that changes that list is not tested by its own.
 
@@ -124,9 +137,9 @@ run that never was. Its exit code says what happened:
 
 | Exit code | The head | Next |
 |---|---|---|
-| 0 | landed, the clone tidied | nothing |
+| 0 | landed, the clone tidied | never land it again; the report below |
 | 1 | not pushed, or git gave the push as failed | read the refusal; land again only once `git ls-remote origin refs/heads/<base>` shows the head is not there |
-| 3 | landed, the clone not tidied | never land it again; `jalon finish <n>` once the cause it names is gone |
+| 3 | landed, the clone not tidied | never land it again; `jalon finish <n>` once the cause it names is gone, then the report below |
 
 With a linked worktree, two shapes give a 3 at every landing: run in the
 checkout that holds the pull request's branch while another holds the base
@@ -137,21 +150,73 @@ the pull request's branch. Once GitHub shows the pull request as merged:
    --detach`, which leaves its files as they are;
 2. `jalon finish <n>`, in the checkout the landing was run in.
 
-A base branch held by another checkout stays where it was until that checkout
-brings it to the remote's commit.
+After a 0 or a 3, report each of these apart:
+
+- whether the remote's base branch holds `<sha>`;
+- whether the pull request's branch is gone on the remote;
+- what is left of the local branch and of its worktree;
+- where the checkout of the base branch stands;
+- the result of any deploy the project asks for.
+
+Neither code says that the checkout of the base branch moved: a landing run
+from another checkout leaves it behind. This text grants no session the right
+to move it. Where the project's rules do, move it only when each of these
+holds:
+
+1. `git ls-remote origin refs/heads/<base>` succeeds and shows `<sha>`;
+2. exactly one checkout holds the base branch, by `git worktree list`;
+3. you know of no other session working in it;
+4. `git --no-optional-locks status --porcelain --untracked-files=all` there
+   exits 0 and prints nothing;
+5. its `HEAD` is an ancestor of `<sha>`: `git merge-base --is-ancestor HEAD
+   <sha>` there exits 0.
+
+Where one is false or unknown, leave the checkout as it is and report why.
+Otherwise, there:
+
+    git merge --ff-only --no-overwrite-ignore <sha>
+
+Without `--no-overwrite-ignore`, git replaces an ignored file by a tracked one
+of the same path, and the fourth check does not show that file. Report the
+move as complete only when it succeeds and `git rev-parse HEAD` there prints
+`<sha>`. Report a move left incomplete apart from the landing.
 
 ## A failed or absent test status
 
-**Grant: test exception.** `jalon land <n> --head <sha> --no-statuses` lands a
-head whose newest `jalon/tests` is `failure`, or that holds none, under every
-condition this grant sets, and still by whom and on whose word the grant for
-landing says. The command skips the read of all three statuses,
-`jalon/title` and `jalon/review` included. This prints them, with the head:
+**Grant: test exception.** This command lands the head and skips the read of
+all three statuses, `jalon/title` and `jalon/review` included, so that read is
+yours:
 
-    gh pr view <n> --repo "$repo" --json headRefOid,statusCheckRollup --jq '.headRefOid, (.statusCheckRollup[] | "\(.context) \(.state)")'
+    jalon land <n> --head <sha> --no-statuses
 
-`jalon/tests` stays as it is. Where a rule of GitHub's requires it, GitHub
-still refuses the push.
+It is still run by whom, and on whose word, the grant for landing says. The
+landing waits until each of these holds, with any condition of the grant's own:
+
+1. The maintainer accepts the named failure or omission at that exact head,
+   knowing what stays unverified.
+2. One comment on the pull request, whose first line is
+   `jalon test exception at <sha>`, gives the exception, the evidence in its
+   place and what stays at risk, and quotes the maintainer's words.
+3. Just before the landing, the head's status history is read, every page, the
+   host, owner and name being those of `$repo`:
+
+       gh api --hostname <host> --paginate repos/<owner>/<name>/commits/<sha>/statuses
+
+   For each context, the newest status is the one with the latest
+   `created_at`, then the greatest `id`. The newest `jalon/tests` is `failure`,
+   or there is none; the newest `jalon/title` and the newest `jalon/review`
+   are both `success`.
+
+A history that cannot be read, a pending test or an unexplained failure stops
+the landing. Post no status by hand as `success`: `jalon/tests` stays as it
+is, and where a rule of GitHub's requires it, GitHub can still refuse the push.
+
+Report such a landing as an exact-commit landing with a test exception. Record
+a use only once `git fetch origin` succeeds and
+`git merge-base --is-ancestor <sha> refs/remotes/origin/<base>` exits 0.
+
+The project's own file keeps the dated grant, any condition stronger than
+these, and where a use is recorded.
 
 ## A pull request that closes no issue
 
