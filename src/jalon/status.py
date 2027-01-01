@@ -18,19 +18,12 @@ import subprocess
 import sys
 import time
 import tomllib
-from urllib.parse import urlsplit
 
 from . import commit, leak
-from .leak import Refused
+from .leak import Refused, _api
 from .park import _gh, _here, _repository
 
 DECLARATION = "jalon.toml"
-
-
-def _api(repo: str) -> tuple[str, str]:
-    """The host of a repository's address and its path in GitHub's API."""
-    address = urlsplit(repo)
-    return address.hostname or "github.com", "repos/" + address.path.strip("/").removesuffix(".git")
 
 
 def _pull(repo: str, number: int, fields: str = "state,headRefOid,title") -> dict:

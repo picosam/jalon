@@ -25,19 +25,28 @@ A measured cost above the first option's.
 @pytest.fixture
 def gh(monkeypatch):
     """Replaces the one function that calls gh; returns it, with the calls
-    made (`calls`), the text given on standard input (`inputs`), the
-    environments of the reads of a decision (`envs`) and the issues it answers
-    for (`views`, by number). This checkout's repository is owner/name. Closing an issue runs `on_close` if
-    one is set, then closes it as completed at `closed_at`."""
+    made (`calls`), the text given on standard input (`inputs`), whether each is marked to run once (`onces`), the
+    environments of the reads of a decision (`envs`) and the issues it answers for (`views`, by number). This
+    checkout's repository is owner/name. Over REST, issue n's id is 100 n, the one filed is 8 with the labels and the
+    assignees it is sent, and a path in `refuses` fails. Closing an issue runs `on_close` if one is set, then closes
+    it as completed at `closed_at`."""
     def fake(*args, input=None, env=None, once=False):
         fake.calls.append(list(args))
         fake.inputs.append(input)
+        fake.onces.append(once)
         if args[:2] in (("issue", "view"), ("repo", "view")):
             fake.envs.append(env)
         if args[:2] == ("repo", "view"):
             return "https://github.com/owner/name\n"
-        if args[:2] == ("issue", "create"):
-            return "https://example.org/8\n"
+        if args[0] == "api" and args[1] in fake.refuses:
+            raise Refused(f"gh api {args[1]}: Not Found (HTTP 404)")
+        if args[0] == "api" and args[1].endswith("/issues"):
+            sent = [word.split("=", 1) for word in args if "[]=" in word]
+            return json.dumps({"id": 800, "number": 8, "html_url": "https://example.org/8",
+                               "labels": [{"name": value} for name, value in sent if name == "labels[]"],
+                               "assignees": [{"login": value.title()} for name, value in sent if name == "assignees[]"]})
+        if args[0] == "api" and "/issues/" in args[1]:
+            return json.dumps({"id": int(args[1].split("/issues/")[1].split("/")[0]) * 100})
         if args[0] == "api":  # no other name of the repository is known to GitHub here
             raise Refused(f"gh api {args[1]}: Not Found (HTTP 404)")
         if args[:2] == ("issue", "close"):
@@ -48,6 +57,7 @@ def gh(monkeypatch):
         return json.dumps(fake.views[int(args[2])])
 
     fake.calls, fake.inputs, fake.envs, fake.views = [], [], [], {}
+    fake.onces, fake.refuses = [], []
     fake.on_close, fake.closed_at = None, "2026-01-03T09:00:00Z"
     decision(fake, 7, title="Which option?")
     monkeypatch.setattr(park, "_gh", fake)
@@ -168,13 +178,60 @@ def test_file_refuses_an_empty_title(gh, body):
     assert gh.calls == []
 
 
+FILING = ["api", "repos/owner/name/issues", "--hostname", "github.com", "-f", "title=Which option?", "-F", "body=@-",
+          "-f", "labels[]=decision", "-f", "labels[]=parked", "-f", "labels[]=full", "-f", "assignees[]=someone"]
+RELATIONS = ["repos/owner/name/issues/2/sub_issues", "repos/owner/name/issues/8/dependencies/blocked_by"]
+
+
+def file_whole(**change):
+    return park.file("Which option?", "body.md", "full", **{
+        "decision": True, "parked": True, "assignee": "someone", "blocked_by": 3, "parent": 2, "repo": "owner/name",
+        **change})
+
+
 def test_file_makes_one_call_with_every_field(gh, body):
     url = park.file("Which option?", body, "full", decision=True, parked=True, assignee="someone",
                     blocked_by="3", parent="2", repo="owner/name")
     assert url == "https://example.org/8"
-    assert gh.calls == [["issue", "create", "--title", "Which option?", "--body-file", "-",
-                         "--label", "decision", "--label", "parked", "--label", "full",
-                         "--assignee", "someone", "--blocked-by", "3", "--parent", "2", "--repo", "owner/name"]]
+    at = ["--hostname", "github.com"]
+    assert gh.calls == [["api", "repos/owner/name/issues/2", *at], ["api", "repos/owner/name/issues/3", *at], FILING,
+                        ["api", RELATIONS[0], *at, "-F", "sub_issue_id=800"],
+                        ["api", RELATIONS[1], *at, "-F", "issue_id=300"]]
+
+
+def test_the_filing_and_each_relation_are_sent_once_and_the_reads_may_run_again(gh, body):
+    file_whole()
+    assert gh.onces == [False, False, True, True, True]
+
+
+@pytest.mark.parametrize("flag", ["parent", "blocked_by"])
+def test_an_issue_a_flag_names_that_cannot_be_read_files_nothing(gh, body, flag):
+    gh.refuses = ["repos/owner/name/issues/9"]
+    with pytest.raises(Refused):
+        file_whole(**{flag: 9})
+    assert FILING not in gh.calls and True not in gh.onces
+
+
+@pytest.mark.parametrize("failed", [[0], [1], [0, 1]])
+def test_a_relation_that_fails_after_the_filing_refuses_with_the_issues_url(gh, body, failed):
+    gh.refuses = [RELATIONS[each] for each in failed]
+    with pytest.raises(Refused, match="filed at https://example.org/8") as refused:
+        file_whole()
+    assert [path in str(refused.value) for path in RELATIONS] == [each in failed for each in (0, 1)]
+    assert [call[1] for call in gh.calls[-3:]] == [FILING[1], *RELATIONS]  # the other is set all the same, each once
+
+
+def test_a_repository_that_cannot_be_read_as_an_address_is_sent_nothing(gh, body):
+    with pytest.raises(Refused, match="cannot read 'name'"):
+        file_whole(repo="name")
+    assert gh.calls == []
+
+
+def test_without_a_list_nothing_is_asked_or_filed_on_a_public_repository(gh, body, monkeypatch):
+    monkeypatch.setattr(leak, "is_public", lambda target: True)
+    with pytest.raises(Refused, match="no private list at"):
+        file_whole()
+    assert gh.calls == []
 
 
 def test_file_checks_the_text_when_the_repository_is_public(gh, body, monkeypatch):

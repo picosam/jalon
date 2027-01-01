@@ -61,14 +61,14 @@ GH = """#!/bin/sh
 printf '%s\\n' "$*${GH_REPO:+ GH_REPO=$GH_REPO}" >> "$GH_STANDIN/calls"
 prev=
 for arg; do
-  [ "$prev" = --body-file ] && [ "$arg" = - ] && cat > "$GH_STANDIN/stdin"
+  { [ "$prev $arg" = "--body-file -" ] || [ "$arg" = body=@- ]; } && cat > "$GH_STANDIN/stdin"
   [ "$prev" = --json ] && fields=$arg
   prev=$arg
 done
 key="$1-$2"
 [ -f "$GH_STANDIN/$1-$2-$3.out" ] && key="$1-$2-$3"  # an answer for one number, where one is set
 [ -f "$GH_STANDIN/$key--json-$fields.out" ] && key="$key--json-$fields"  # an answer for one list of fields
-case "$*" in *"--json url"*) key=repo-url;; *"--json defaultBranchRef"*) key=repo-default;; *"/contents/"*) key=api-contents;; *"/statuses/"*) key=api-statuses;; esac
+case "$*" in *"--json url"*) key=repo-url;; *"--json defaultBranchRef"*) key=repo-default;; *"--jq .visibility"*) key=repo-visibility;; *"/contents/"*) key=api-contents;; *"/statuses/"*) key=api-statuses;; esac
 if [ -s "$GH_STANDIN/$key.fails" ]; then  # runs that fail first, one line of standard error each
   head -n 1 "$GH_STANDIN/$key.fails" >&2
   tail -n +2 "$GH_STANDIN/$key.fails" > "$GH_STANDIN/$key.left" && mv "$GH_STANDIN/$key.left" "$GH_STANDIN/$key.fails"
@@ -120,6 +120,7 @@ def outside(tmp_path, monkeypatch):
     name `jalon`, and a stand-in `gh`. Returns the stand-in's folder: write
     `<word>-<word>.out` and `.exit` there to set an answer, `<word>-<word>--json-<fields>.out` for one list of
     fields (`repo-url` for the read of the checkout's repository, `repo-default` for its default branch,
+    `repo-visibility` for the visibility read,
     `api-contents` for a file GitHub holds,
     `api-statuses` for a status posted), and `<key>.fails` for runs that fail first, one line of standard
     error each; read `calls`. Like the installed

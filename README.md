@@ -13,9 +13,9 @@ A `gh` call that fails on a dropped connection (a reset, a timeout, a failed
 name lookup) and names no HTTP status or GraphQL error is run again, after 2
 then 4 seconds, up to three runs in all, with one line on standard error for
 each new run; the last failure is refused as before. A call that files an
-issue, posts a comment, opens a pull request or makes a linked branch is run
-once: the first run may have reached GitHub, and a second could add the same
-thing twice. A call that posts a status is run once too: sent again, it
+issue, sets its parent or a blocker, posts a comment, opens a pull request
+or makes a linked branch is run once: the first run may have reached GitHub,
+and a second could add the same thing twice. A call that posts a status is run once too: sent again, it
 could land after a newer status for the same commit and context.
 
 ## What is here so far
@@ -26,7 +26,7 @@ could land after a newer status for the same commit and context.
 | `skills/land/` | The `land` skill: tells an agent how a change reaches the default branch: the hooks, the pull request, its statuses, its review, the landing and what follows it. A project copies it unedited. It grants no permission. Each step that needs one (for example, landing with no review or landing with a failed test status) applies only where the project's own instruction file grants it, with who granted it and the date. Where the file holds no such grant, the agent stops at the open pull request and asks. It names no project's value: the reviewer, the pinned version and the like are read from the project's own files. |
 | [`docs/adopting.md`](docs/adopting.md) | The adoption page for someone who wants a repository's changes to land through jalon. It says what every repository has to meet, what applies only in some cases, what a repository declares itself, what a landed change shows and does not show to someone who did not build it, and how a repository is moved across. It grants no permission, and names no reviewer, no product and no model. |
 | [`docs/landing-template.md`](docs/landing-template.md) | A form to copy into the repository and fill in: the local file that holds what the `land` skill leaves to the project, which is each permission and the project's own values. As shipped it grants nothing: each of its nine permissions reads "no grant here" until it is filled. It names no reviewer, no product and no model. |
-| `jalon park file` | Files one issue, after checking the nine sections. The check catches a forgotten section or "Done when" line; it is not a guard against hidden or oddly formatted text, and a person approves every issue before it is filed. Without `--repo` it files into the checkout's repository, host included, read with `GH_REPO` left out. |
+| `jalon park file` | Files one issue, after checking the nine sections. The check catches a forgotten section or "Done when" line; it is not a guard against hidden or oddly formatted text, and a person approves every issue before it is filed. Without `--repo` it files into the checkout's repository, host included, read with `GH_REPO` left out. ["What `park file` asks of GitHub"](#what-park-file-asks-of-github) lists its `gh` calls. |
 | `jalon park close` | Records a decision GitHub shows closed as completed: its record in `decisions/` at the top of the checkout, with one line in `decisions/index.jsonl`. It refuses an open issue and changes nothing on GitHub. A decision it replaces loses its record through `git rm` on `decisions/<number>-*.md`, whose own lines say what was removed; a removal is left staged, and if git refuses, jalon stops and writes no record. A close that finds a record (or its `.part` file) or a line already there for the decision refuses and names it; a person reconciles it with git. With `--repo`, the repository the issue was closed in, it refuses one that is not the checkout's. A line of the index whose link names another repository refuses, but for a link naming a former name of the repository, which passes where GitHub resolves it to this repository (`gh api repos/<owner>/<name>`); a link that resolves elsewhere or not at all still refuses. |
 | `jalon leak text\|dir\|commits` | Refuses a text, a folder or a range of commits that holds a secret or a name on the machine's private list. In a folder: every text file's content, every file name and link target. In commits: the objects a push of them would send, each read whole as git stores it, with no patch in between: each new file, every path of each commit, and each commit's or tag's own text. A file that is not text is named in the output as not read. |
 | `jalon push` | `git push` with that check forced on, on what the destination does not hold, ref names and tags included; an option that skips hooks is refused, and the repository's own pre-push hook still runs. |
@@ -49,11 +49,14 @@ owner's own names. Only that file can set a finding aside: a `gitleaks:allow`
 comment is ignored, and so is a `.gitleaksignore`, in the working folder or
 in what is scanned. A
 machine without that file cannot send anything to a public repository
-through jalon. A repository GitHub does not report as `PRIVATE` is public.
+through jalon. A repository is public unless `gh api repos/<owner>/<name>
+--hostname <host> --jq .visibility` prints `private`. The call goes over REST,
+so it works where GraphQL is refused, as in a Claude Code cloud session.
 A push's destination is asked of GitHub only when it is written as an
 address, `<scheme>://…` or `user@host:path`. Any other is scanned without
-asking: `gh` would read a folder named `team/records` as a repository of
-that name.
+asking: a folder named `team/records` would be read as a repository of
+that name. An address that does not come down to an owner and a name on a
+host, such as a `file://` folder, is public too, and nothing is asked.
 A list that extends another file names it by its full path: jalon runs
 gitleaks from a folder of its own, where a relative path is not found, and a
 folder or a push is then refused, clean or not.
@@ -133,10 +136,9 @@ The check does not catch:
   address's very name, set to list through a program of its own, is not
   seen: what that program lists counts as held;
 - a push that SSH or git sends somewhere else than its address reads: by a
-  port, a host alias or a rewrite rule. GitHub's answer is about the owner
-  and name in the address as `gh` reads it, which is not always the host git
-  connects to (`gh` drops a leading `www.`), and a private one leaves that
-  push unscanned;
+  port, a host alias or a rewrite rule. GitHub's answer is about the host,
+  the owner and the name written in the address, which is not always the host
+  git connects to, and a private one leaves that push unscanned;
 - an issue's assignee, which `park file` sends unchecked: a GitHub login is
   public by nature;
 - what a `pre-push` hook registered in git's configuration does
@@ -1131,6 +1133,32 @@ What the hooks are handed is git's, and these limits were measured with git
 - A clone with no `refs/remotes/origin/HEAD` gets a warning and no check of
   the default branch.
 - `git commit --no-verify` runs neither hook.
+
+## What `park file` asks of GitHub
+
+Without `--repo`, `gh repo view --json url --jq .url` first reads the
+checkout's repository, through GraphQL: where that is refused, pass `--repo`.
+Every other call goes over REST, in this order, `<path>` being
+`repos/<owner>/<name>`:
+
+    gh api <path> --hostname <host> --jq .visibility
+    gh api <path>/issues/<n> --hostname <host>
+    gh api <path>/issues --hostname <host> -f title=<title> -F body=@- -f labels[]=<label> -f assignees[]=<login>
+    gh api <path>/issues/<parent>/sub_issues --hostname <host> -F sub_issue_id=<id>
+    gh api <path>/issues/<new>/dependencies/blocked_by --hostname <host> -F issue_id=<id>
+
+- The second reads each issue `--parent` and `--blocked-by` name, before
+  anything is filed: one that cannot be read refuses, and nothing is filed.
+  Each takes one number, of an issue in the same repository.
+- The third files the issue, once. GitHub can leave out a label or an
+  assignee without saying so, for an account that cannot push, so its answer
+  is read for each one asked for.
+- The last two set the relations, each once.
+- Where a relation fails, or a label or an assignee is missing, the issue is
+  filed all the same: the command exits 1, gives the issue's URL and names
+  each thing it lacks.
+- `--assignee` takes one login; `@me`, which `gh issue create` reads, is not
+  one.
 
 ## Before a repository's first `park file`
 

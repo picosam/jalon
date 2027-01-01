@@ -38,17 +38,22 @@ def calls(standin, key):
 
 
 @pytest.fixture
-def repo(alone, outside, tmp_path):
+def repo(alone, outside, tmp_path, monkeypatch):
     """A clone with one pushed commit and a bare remote GitHub calls public,
-    named as an address: only an address is asked of GitHub."""
+    named as an address on GitHub, which alone is asked of it: a stand-in for
+    ssh runs git on the bare remote's folder, whatever address it is given."""
     remote = tmp_path / "remote.git"
+    (tmp_path / "ssh").write_text(f'#!/bin/sh\nfor last; do :; done\nexec ${{last%% *}} "{remote}"\n')
+    (tmp_path / "ssh").chmod(0o755)
+    monkeypatch.setenv("GIT_SSH", str(tmp_path / "ssh"))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "simple")
     run("git", "init", "-q", "--bare", "-b", "main", remote)
     run("git", "init", "-q", "-b", "main", alone)
-    run("git", "remote", "add", "origin", remote.as_uri(), cwd=alone)
+    run("git", "remote", "add", "origin", "git@github.com:owner/name.git", cwd=alone)
     commit(alone, "first.txt", "a clean line\n", "the first commit")
     assert run("git", "push", "-q", "origin", "main", cwd=alone).returncode == 0
     run("git", "fetch", "-q", "origin", cwd=alone)
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     return alone
 
 
@@ -65,18 +70,41 @@ def remote_tip(repo, ref="refs/heads/main"):
 
 # park: the three main paths.
 
+FILING = "api repos/owner/name/issues"
+
+
+def filed(url, *labels, login=""):
+    """What GitHub answers a filing with, cut to what is read: shapes as its REST documentation gives them."""
+    return {"id": 800, "number": 8, "html_url": url, "labels": [{"name": name} for name in labels],
+            "assignees": [{"login": login}] if login else []}
+
+
 def test_park_file_files_one_issue(outside, body):
     answer(outside, "repo-url", "https://github.com/owner/name\n")
-    answer(outside, "repo-view", "PRIVATE\n")
-    answer(outside, "issue-create", "https://example.org/8\n")
+    answer(outside, "repo-visibility", "private\n")
+    answered(outside, "/issues", filed("https://example.org/8", "decision", "quick"))
     done = run("jalon", "park", "file", "--title", "A title", "--body-file", body, "--depth", "quick", "--decision")
     assert (done.returncode, done.stdout) == (0, "https://example.org/8\n")
-    assert calls(outside, "issue create") == ["issue create --title A title --body-file - --label decision --label quick "
-                                              "--repo https://github.com/owner/name"]
+    assert calls(outside, FILING) == [f"{FILING} --hostname github.com -f title=A title -F body=@- "
+                                      "-f labels[]=decision -f labels[]=quick"]
     assert (outside / "stdin").read_text() == body.read_text()
     # The checkout's repository, the visibility read and the filing, and no lookup of open issues.
     assert [line.split(" --")[0] for line in calls(outside, "")] == [
-        "repo view", "repo view https://github.com/owner/name", "issue create"]
+        "repo view", "api repos/owner/name", FILING]
+
+
+@pytest.mark.parametrize("dropped", ["the label decision", "the assignee someone"])
+def test_park_file_names_a_label_or_an_assignee_github_left_out(outside, body, dropped):
+    # GitHub drops them without a word for an account that cannot push.
+    answer(outside, "repo-visibility", "private\n")
+    held = [name for name in ("decision", "quick") if name not in dropped]
+    answered(outside, "/issues", filed("https://example.org/8", *held, login="" if "someone" in dropped else "Someone"))
+    done = run("jalon", "park", "file", "--repo", "owner/name", "--title", "A title", "--body-file", body, "--depth",
+               "quick", "--decision", "--assignee", "someone")
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == ("jalon: refused: the issue is filed at https://example.org/8, and is not to be filed again, "
+                           f"but:\n- {dropped} is not on it\n")
+    assert len(calls(outside, FILING)) == 1
 
 
 def test_park_file_files_into_the_checkouts_repository_on_its_own_host(outside, body):
@@ -84,15 +112,15 @@ def test_park_file_files_into_the_checkouts_repository_on_its_own_host(outside, 
     # names another repository: the checkout's is read with GH_REPO left out,
     # and the visibility read and the filing both name it, host included.
     answer(outside, "repo-url", "https://git.example.org/owner/name\n")
-    answer(outside, "repo-view", "PRIVATE\n")
-    answer(outside, "issue-create", "https://git.example.org/owner/name/issues/8\n")
+    answer(outside, "repo-visibility", "private\n")
+    answered(outside, "/issues", filed("https://git.example.org/owner/name/issues/8", "quick"))
     done = run("jalon", "park", "file", "--title", "A title", "--body-file", body, "--depth", "quick",
                env={"GH_REPO": "owner/other"})
     assert (done.returncode, done.stdout) == (0, "https://git.example.org/owner/name/issues/8\n"), done.stderr
     assert [line.removesuffix(" GH_REPO=owner/other") for line in calls(outside, "")] == [
         "repo view --json url --jq .url",
-        "repo view https://git.example.org/owner/name --json visibility --jq .visibility",
-        "issue create --title A title --body-file - --label quick --repo https://git.example.org/owner/name"]
+        "api repos/owner/name --hostname git.example.org --jq .visibility",
+        f"{FILING} --hostname git.example.org -f title=A title -F body=@- -f labels[]=quick"]
     assert "GH_REPO" not in calls(outside, "")[0]
 
 
@@ -113,7 +141,7 @@ def decision(outside, alone, state="CLOSED"):
     """Issue 7, a decision GitHub shows closed as completed (or open), in a
     checkout of a private repository."""
     run("git", "init", "-q", "-b", "main", alone)
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     answer(outside, "repo-url", "https://github.com/owner/name\n")
     closed = {"stateReason": "COMPLETED", "closedAt": "2026-01-03T09:00:00Z"} if state == "CLOSED" else \
         {"stateReason": None, "closedAt": None}
@@ -314,7 +342,7 @@ def test_without_a_list_nothing_is_pushed_to_a_public_repository(repo):
 
 
 def test_a_destination_that_cannot_be_read_counts_as_public(repo, outside):
-    answer(outside, "repo-view", "", code=1)
+    answer(outside, "repo-visibility", "", code=1)
     before = remote_tip(repo)
     commit(repo, "second.txt", "a clean line\n", "the second commit")
     done = run("jalon", "push", "origin", "main", cwd=repo)
@@ -325,17 +353,26 @@ def test_a_destination_that_cannot_be_read_counts_as_public(repo, outside):
 def test_a_private_destination_is_not_scanned(repo, outside):
     # No list on this machine, and a listed name in the commit: a scan would
     # refuse twice over. The push goes through because none runs.
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     tip = commit(repo, "second.txt", f"written by {NAME}\n", "the second commit")
     done = run("jalon", "push", "origin", "main", cwd=repo)
     assert done.returncode == 0, done.stderr
     assert remote_tip(repo) == [tip]
 
 
+def test_the_hook_passes_a_private_destination_where_graphql_is_refused(outside):
+    # A Claude Code cloud session: no list on the machine, and `gh repo view` refused as it was there on 2026-12-31.
+    answer(outside, "repo-view", "HTTP 403: GitHub GraphQL is not available from Claude Code sessions", code=1)
+    answer(outside, "repo-visibility", "private\n")
+    done = run("jalon", "leak", "pre-push", "origin", "https://github.com/owner/name",
+               input=f"refs/heads/x {'a' * 40} refs/heads/x {'0' * 40}\n")
+    assert (done.returncode, done.stderr) == (0, "")
+
+
 @pytest.mark.parametrize("listed", [False, True])
 def test_a_destination_not_written_as_an_address_is_scanned_without_asking(repo, outside, private_list, listed):
-    # gh would read team/records as a repository on GitHub, and call it private; git reads a folder of the clone.
-    answer(outside, "repo-view", "PRIVATE\n")
+    # GitHub would be asked about a repository team/records, and call it private; git reads a folder of the clone.
+    answer(outside, "repo-visibility", "private\n")
     run("git", "init", "-q", "--bare", "-b", "main", repo / "team/records")
     run("git", "remote", "set-url", "origin", "team/records", cwd=repo)
     assert run("git", "push", "-q", "origin", "main", cwd=repo).returncode == 0
@@ -348,7 +385,7 @@ def test_a_destination_not_written_as_an_address_is_scanned_without_asking(repo,
     else:
         assert done.returncode == 0, done.stderr
         assert remote_tip(repo) == [tip]
-    assert calls(outside, "repo view") == []
+    assert calls(outside, "") == []
 
 
 @pytest.mark.parametrize("other", ["other.git", "team/records "])
@@ -376,10 +413,10 @@ def test_an_address_git_would_read_as_another_holds_nothing(repo, private_list, 
 
 def test_only_the_commits_being_pushed_are_scanned(repo, outside, private_list):
     # A listed name already on the remote, pushed while it was private.
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     commit(repo, "old.txt", f"written by {NAME}\n", "an old commit")
     assert run("jalon", "push", "origin", "main", cwd=repo).returncode == 0
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     # An update, a new branch and a tag that add only clean commits pass.
     tip = commit(repo, "new.txt", "a clean line\n", "a new commit")
     assert run("jalon", "push", "origin", "main", cwd=repo).returncode == 0
@@ -477,13 +514,13 @@ def test_a_deletion_passes(repo, private_list):
 def test_a_remote_pointed_elsewhere_scans_what_the_new_destination_lacks(repo, outside, private_list, tmp_path):
     # Origin's remote-tracking ref still names a commit of its old,
     # private destination; the new one never received it.
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     commit(repo, "old.txt", f"written by {NAME}\n", "an old commit")
     assert run("jalon", "push", "origin", "main", cwd=repo).returncode == 0
     fresh = tmp_path / "fresh.git"
     run("git", "init", "-q", "--bare", "-b", "main", fresh)
     run("git", "remote", "set-url", "origin", fresh, cwd=repo)
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     commit(repo, "new.txt", "a clean line\n", "a new commit")
     done = run("jalon", "push", "origin", "main", cwd=repo)
     assert done.returncode == 1 and "private-name" in done.stderr
@@ -652,14 +689,14 @@ def test_a_name_with_accents_is_read_as_it_is_spelled(repo, alone, private_list,
 
 def test_a_refusal_says_when_the_destination_is_ahead_of_this_clone(repo, outside, private_list, tmp_path):
     # A tip this clone lacks hides what the destination already holds.
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     commit(repo, "old.txt", f"written by {NAME}\n", "an old commit")
     assert run("jalon", "push", "origin", "main", cwd=repo).returncode == 0
     other = tmp_path / "other"
     run("git", "clone", "-q", tmp_path / "remote.git", other)
     commit(other, "theirs.txt", "a clean line\n", "their commit")
     assert run("git", "push", "-q", "origin", "main", cwd=other).returncode == 0
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     run("git", "checkout", "-q", "-b", "mine", cwd=repo)
     commit(repo, "mine.txt", "a clean line\n", "my commit")
     done = run("jalon", "push", "origin", "mine", cwd=repo)
@@ -701,27 +738,27 @@ def test_a_name_git_would_quote_is_read_as_it_is_spelled(repo, private_list, tmp
 
 def test_an_issue_body_with_a_listed_name_is_not_filed_on_a_public_repository(outside, body, private_list):
     answer(outside, "repo-url", "https://github.com/owner/name\n")
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     body.write_text(body.read_text().replace("Because the source says so.", f"Because {NAME} said so."))
     done = run("jalon", "park", "file", "--title", "A title", "--body-file", body, "--depth", "quick")
     assert done.returncode != 0 and "private-name" in done.stderr
-    assert calls(outside, "issue create") == []
+    assert calls(outside, FILING) == []
 
 
 def test_an_issue_title_with_a_listed_name_is_not_filed_either(outside, body, private_list):
     answer(outside, "repo-url", "https://github.com/owner/name\n")
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     done = run("jalon", "park", "file", "--title", f"Ask {NAME}", "--body-file", body, "--depth", "quick")
     assert done.returncode != 0
-    assert calls(outside, "issue create") == []
+    assert calls(outside, FILING) == []
 
 
 def test_without_a_list_no_issue_is_filed_on_a_public_repository(outside, body):
     answer(outside, "repo-url", "https://github.com/owner/name\n")
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     done = run("jalon", "park", "file", "--title", "A title", "--body-file", body, "--depth", "quick")
     assert done.returncode != 0 and "no private list at" in done.stderr
-    assert calls(outside, "issue create") == []
+    assert calls(outside, FILING) == []
 
 
 def test_leak_text_passes_a_clean_text_and_refuses_a_listed_name(outside, private_list):
@@ -983,7 +1020,7 @@ def test_status_title_posts_failure_for_a_title_with_a_listed_name(repo, outside
 
 def test_status_title_posts_nothing_on_a_private_repository(repo, outside, private_list):
     pull(outside, repo, title=f"Ask {NAME} first")
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     done = run("jalon", "status", "title", "5", cwd=repo)
     assert done.returncode == 1 and "checks nothing yet" in done.stderr and calls(outside, STATUSES) == []
 
@@ -1013,7 +1050,7 @@ def test_status_tests_runs_at_the_top_of_a_checkout_whose_name_ends_in_a_space(a
     run("git", "init", "-q", "-b", "main", checkout)
     commit(checkout, "first.txt", "a clean line\n", "the first commit")
     run("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=checkout)  # a clone's copy of origin's main
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     pull(outside, checkout, declared='[tests]\nplace = "here"\ncommands = ["touch ran-1"]\n')
     done = run("jalon", "status", "tests", "5", cwd=checkout)
     assert done.returncode == 0, done.stderr
@@ -1023,8 +1060,8 @@ def test_status_tests_runs_at_the_top_of_a_checkout_whose_name_ends_in_a_space(a
 def test_a_repository_made_public_while_the_tests_ran_gets_a_checked_description(repo, outside, private_list):
     private_list.write_text(LIST + "\n[[rules]]\nid = \"a-phrase\"\ndescription = \"a listed phrase\"\n"
                                    "regex = '''run here by jalon'''\n")
-    answer(outside, "repo-view", "PRIVATE\n")
-    pull(outside, repo, declared="[tests]\nplace = \"here\"\ncommands = ['printf PUBLIC > \"$GH_STANDIN/repo-view.out\"']\n")
+    answer(outside, "repo-visibility", "private\n")
+    pull(outside, repo, declared="[tests]\nplace = \"here\"\ncommands = ['printf public > \"$GH_STANDIN/repo-visibility.out\"']\n")
     done = run("jalon", "status", "tests", "5", cwd=repo)
     assert done.returncode == 1 and "a-phrase" in done.stderr and calls(outside, STATUSES) == []
 
@@ -1078,10 +1115,10 @@ def test_status_tests_states_what_each_command_printed_in_one_comment(repo, outs
         "repo view --json url --jq .url",
         "pr view 5 --repo https://github.com/owner/name --json state,headRefOid,baseRefName",
         "api repos/owner/name/contents/jalon.toml --hostname github.com -H Accept: application/vnd.github.raw+json",
-        "repo view https://github.com/owner/name --json visibility --jq .visibility",
+        "api repos/owner/name --hostname github.com --jq .visibility",
         f"{STATUSES}{head} --hostname github.com -f state={'success' if passes else 'failure'} -f context=jalon/tests "
         f"-f description={description}; run here by jalon status tests",
-        "repo view https://github.com/owner/name --json visibility --jq .visibility",
+        "api repos/owner/name --hostname github.com --jq .visibility",
         "pr comment 5 --repo https://github.com/owner/name --body-file -"]
 
 
@@ -1173,7 +1210,7 @@ def test_status_review_refuses_a_pull_request_that_is_not_open_and_empty_words(r
 
 def test_status_review_on_a_private_repository_posts_both_with_no_list_on_the_machine(repo, outside):
     pull(outside, repo)
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     done = run("jalon", "status", "review", "5", "--word", WORD, cwd=repo)  # no list on this machine: none is read
     assert done.returncode == 0, done.stderr
     assert len(posted(outside)) == 2
@@ -1348,7 +1385,7 @@ def test_status_title_posts_success_for_a_title_the_list_and_the_vocabulary_pass
 @pytest.mark.parametrize("title, state", [("change: check commit subjects", "success"), ("Check them", "failure")])
 def test_status_title_checks_the_grammar_alone_on_a_private_repository(repo, outside, title, state):
     pull(outside, repo, title=title, declared="[commits]\n")
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     done = run("jalon", "status", "title", "5", cwd=repo)
     assert done.returncode == (state == "failure")
     posted = calls(outside, STATUSES)
@@ -1832,7 +1869,7 @@ def test_land_pushes_a_head_only_where_it_is_one_commit_on_the_base_branch_at_or
     if case == "one commit":
         assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
         assert remote_tip(repo) == [head] and branch(repo, "main") == head and branch(repo, "7-work") == ""
-        assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
+        assert asked(outside) == ["repo view", "pr view", reading(head), "api repos/owner/name", "repo view", "pr view"]
         return
     said = (f"pull request 7's head {head} is not one commit on {tip}, main at origin: rebase the branch on it as one "
             "commit and test again; nothing is pushed")
@@ -1853,7 +1890,7 @@ def test_land_tidies_the_clone_at_once_while_github_still_shows_the_pull_request
     assert remote_tip(repo) == [head] and branch(repo, "main") == head and branch(repo, "7-work") == ""
     assert remote_tip(repo, "refs/heads/7-work") == [head]  # GitHub has not deleted it, so origin's copy is kept
     assert run("git", "rev-parse", "refs/remotes/origin/7-work", cwd=repo).stdout.strip() == head
-    assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
+    assert asked(outside) == ["repo view", "pr view", reading(head), "api repos/owner/name", "repo view", "pr view"]
 
 
 def test_land_runs_no_finish_where_the_push_is_refused(repo, outside, private_list):
@@ -1869,7 +1906,7 @@ def test_land_runs_no_finish_where_the_push_is_refused(repo, outside, private_li
     assert said[-1] == f"jalon: refused: the push of {head} to main was refused: nothing is landed"
     assert any("a rule of the remote refuses this push" in line for line in said[:-1])  # git's own words first
     assert remote_tip(repo) == tip and branch(repo, "7-work") == head
-    assert asked(outside) == ["repo view", "pr view", reading(head), "repo view"]  # the push check's read; no finish
+    assert asked(outside) == ["repo view", "pr view", reading(head), "api repos/owner/name"]  # the push's read; no finish
 
 
 def test_land_says_the_head_landed_where_jalon_finish_refuses(repo, outside, private_list):
@@ -1883,7 +1920,7 @@ def test_land_says_the_head_landed_where_jalon_finish_refuses(repo, outside, pri
                                             f"at {old}, not at pull request 7's head {head}: nothing is changed; once "
                                             "the cause is gone, run jalon finish 7")
     assert remote_tip(repo) == [head] and branch(repo, "7-work") == old
-    assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
+    assert asked(outside) == ["repo view", "pr view", reading(head), "api repos/owner/name", "repo view", "pr view"]
 
 
 def checkout(at):
@@ -2004,11 +2041,11 @@ def test_land_lands_only_where_the_newest_of_each_of_the_three_statuses_is_succe
     given_statuses(outside, head, *pages)
     tip = remote_tip(repo)
     done = run("jalon", "land", "7", cwd=repo)
-    assert calls(outside, "api") == [f"{reading(head)} --hostname github.com --paginate --slurp"]
+    assert calls(outside, "api repos/owner/name/") == [f"{reading(head)} --hostname github.com --paginate --slurp"]
     if missed is None:
         assert (done.returncode, done.stdout) == (0, landed(head)), done.stderr
         assert remote_tip(repo) == [head] != tip
-        assert asked(outside) == ["repo view", "pr view", reading(head), "repo view", "repo view", "pr view"]
+        assert asked(outside) == ["repo view", "pr view", reading(head), "api repos/owner/name", "repo view", "pr view"]
         return
     said = (f"pull request 7's head {head} lands only with the newest of jalon/tests, jalon/title, jalon/review at "
             f"success, and has {missed}: nothing is pushed")
@@ -2049,8 +2086,8 @@ def test_land_with_no_statuses_reads_none_and_lands_as_before(repo, outside, pri
     said = [line for line in done.stderr.splitlines() if line.startswith("jalon: ")]  # git's push lines besides
     assert said == [f"jalon: the three statuses of {head} were not read: --no-statuses"]
     assert remote_tip(repo) == [head] and branch(repo, "7-work") == ""
-    assert calls(outside, "api") == []
-    assert asked(outside) == ["repo view", "pr view", "repo view", "repo view", "pr view"]
+    assert calls(outside, "api repos/owner/name/") == []
+    assert asked(outside) == ["repo view", "pr view", "api repos/owner/name", "repo view", "pr view"]
 
 
 @pytest.mark.parametrize("case", ["--head another commit", "two commits"])
@@ -2157,7 +2194,7 @@ def test_review_runs_one_read_in_a_clone_at_the_head_prints_its_verdict_and_post
         "repo view --json url --jq .url",
         f"pr view 23 --repo {address} --json title,body,headRefOid,closingIssuesReferences,comments",
         f"issue view 7 --repo {address} --json {READ}", f"issue view 1 --repo {address} --json {READ}",
-        f"repo view {address} --json visibility --jq .visibility GH_REPO=someone/else",  # named: GH_REPO is not read
+        "api repos/owner/name --hostname github.com --jq .visibility GH_REPO=someone/else",  # named: GH_REPO is not read
         f"pr comment 23 --repo {address} --body-file {folder / 'record.md'}"]  # the file the folder keeps, itself
 
 
@@ -2181,7 +2218,7 @@ def test_review_does_not_post_a_record_the_list_refuses(repo, outside, reviewer,
 
 def test_review_on_a_private_repository_posts_the_record_with_no_list_on_the_machine(repo, outside, reviewer, opened,
                                                                                      tmp_path):
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     (reviewer / "report").write_text(VERDICT)
     (reviewer / "events").write_text(events(FINISHED))
     done = run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo)  # no list: none is read
@@ -2241,7 +2278,7 @@ LEFT = ("Each finding replied to here has had its one reply: one that the answer
 def reviewed(repo, outside, reviewer, opened, tmp_path):
     """Pull request 23, private, after one review that found two things; the stand-in now answers ANSWER. Returns
     the review's folder."""
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     (reviewer / "report").write_text(FINDINGS)
     (reviewer / "events").write_text(events(FINISHED))
     assert run("jalon", "review", "23", "--model", "a-model", "--effort", "high", cwd=repo).returncode == 0
@@ -2263,7 +2300,7 @@ def test_review_reply_answers_in_the_last_review_s_thread_and_posts_the_reply_an
     tip, _, address = opened
     reply = replying(tmp_path, "`work.txt:1` is not what")
     rewritten = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url.file:///elsewhere/.insteadOf",
-                 "GIT_CONFIG_VALUE_0": "file://"}  # git remote get-url would print another address
+                 "GIT_CONFIG_VALUE_0": "git@github.com:"}  # git remote get-url would print another address
     done = run("jalon", "review", "23", "--reply", reply, cwd=repo, env=rewritten)
     assert done.returncode == 0, done.stderr
     [place] = reviewed.glob("reply-*")
@@ -2285,7 +2322,7 @@ def test_review_reply_answers_in_the_last_review_s_thread_and_posts_the_reply_an
         '"tokens": {"input": 649983, "cached_input": 579712, "output": 9459}, "reply": 1}\n```\n')
     assert calls(outside, "") == [
         "repo view --json url --jq .url", f"pr view 23 --repo {address} --json headRefOid",
-        f"repo view {address} --json visibility --jq .visibility",
+        "api repos/owner/name --hostname github.com --jq .visibility",
         f"pr comment 23 --repo {address} --body-file {place / 'record.md'}"]
     # The other finding takes its own reply, the second.
     done = run("jalon", "review", "23", "--reply", replying(tmp_path, "`first.txt:1` is a note."), cwd=repo)
@@ -2309,7 +2346,7 @@ def test_review_reply_with_no_verdict_posts_nothing_and_leaves_the_finding_its_r
 
 def test_review_reply_does_not_post_a_record_the_list_refuses(repo, outside, reviewer, opened, reviewed, tmp_path,
                                                              private_list):
-    answer(outside, "repo-view", "PUBLIC\n")
+    answer(outside, "repo-visibility", "public\n")
     said = ANSWER.replace("stands:", f"stands, as {NAME} said:")
     (reviewer / "report").write_text(said)
     done = run("jalon", "review", "23", "--reply", replying(tmp_path, "`work.txt:1`"), cwd=repo)
@@ -2405,9 +2442,9 @@ def test_open_creates_one_ready_pull_request_whose_body_closes_the_issue(repo, o
     assert (done.returncode, done.stdout) == (0, "https://github.com/owner/name/pull/35\n"), done.stderr
     assert calls(outside, "pr ") == [CREATE]  # one call, no --draft, this checkout's repository: GH_REPO is left out
     assert (outside / "stdin").read_bytes() == b"Closes #34\n\nWhat changed,\r\nand why.\n"
-    assert calls(outside, "repo view https") == [  # the default branch, read before; the visibility, with GH_REPO unread
+    assert calls(outside, "repo view https") + calls(outside, "api") == [  # the visibility with GH_REPO unread
         "repo view https://github.com/owner/name --json defaultBranchRef --jq .defaultBranchRef.name",
-        "repo view https://github.com/owner/name --json visibility --jq .visibility GH_REPO=someone/else"]
+        "api repos/owner/name --hostname github.com --jq .visibility GH_REPO=someone/else"]
 
 
 @pytest.mark.parametrize("where", ["title", "body"])
@@ -2421,7 +2458,7 @@ def test_open_creates_nothing_when_the_list_refuses_the_title_or_the_body(repo, 
 
 def test_open_on_a_private_repository_creates_it_with_no_list_on_the_machine(repo, outside):
     pushed(repo, outside)
-    answer(outside, "repo-view", "PRIVATE\n")
+    answer(outside, "repo-visibility", "private\n")
     done = open_it(repo)  # no list on this machine: none is read
     assert done.returncode == 0 and calls(outside, "pr create") == [CREATE], done.stderr
 

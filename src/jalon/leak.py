@@ -24,6 +24,9 @@ from pathlib import Path
 
 LIST_ENV = "JALON_PRIVATE_LIST"
 NEXT_HOOK_ENV = "JALON_NEXT_PRE_PUSH"
+# A repository's address: `<scheme>://` of a scheme git reaches a host by, `user@host:path`, or `[host/]owner/name`.
+ADDRESS = re.compile(r"(?:(?:(?:git\+)?(?:ssh|https)|http|git)://(?:[^/]*@)?([\w.-]+)(?::\d+)?/|[^/:@]+@([\w.-]+):/?|"
+                     r"(?:([\w.-]+)/)?)([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII)
 HOOK = "import sys; sys.path.insert(0, sys.argv.pop(1)); from jalon.cli import main; sys.exit(main())"
 
 
@@ -160,15 +163,26 @@ def check_commits(repo: Path | str, revs: list[str]) -> None:
         _scan(folder=copy, names=files)
 
 
-def is_public(target: str | None = None) -> bool:
-    """`target` is a repository as `gh` takes one (OWNER/REPO or a URL);
-    None is the repository of the current directory."""
-    command = ["gh", "repo", "view", *([target] if target else []), "--json", "visibility", "--jq", ".visibility"]
+def _api(repo: str) -> tuple[str, str]:
+    """The host of a repository's address and its path in GitHub's API. An address that names no host is on the
+    one `gh` takes then, GH_HOST or github.com. One that is not a repository's on a host, a `file://` folder
+    included, refuses: nothing else may be asked in its place."""
+    if not (read := ADDRESS.fullmatch(repo)):
+        raise Refused(f"cannot read {repo!r} as the address of a repository on GitHub")
+    host = read[1] or read[2] or read[3] or os.environ.get("GH_HOST") or "github.com"
+    return host.lower(), f"repos/{read[4]}"
+
+
+def is_public(target: str) -> bool:
+    """Whether GitHub answers anything but `private` for the repository `target` names, asked over REST: a Claude
+    Code cloud session refuses GraphQL, which `gh repo view` goes through."""
     try:
-        run = subprocess.run(command, capture_output=True, text=True)
-    except FileNotFoundError:
+        host, path = _api(target)
+        run = subprocess.run(["gh", "api", path, "--hostname", host, "--jq", ".visibility"], capture_output=True,
+                             text=True)
+    except (Refused, FileNotFoundError):
         return True
-    return not (run.returncode == 0 and run.stdout.strip() == "PRIVATE")
+    return not (run.returncode == 0 and run.stdout.strip() == "private")
 
 
 def _held(repo: Path | str, url: str) -> tuple[list[str], bool]:
@@ -209,7 +223,7 @@ def pre_push(remote: str, url: str, lines: list[str], repo: Path | str = ".") ->
     its standard input, one `<local ref> <local id> <remote ref> <remote id>`
     per ref. Scans what each ref would add to the destination: the commits it
     does not hold, the ref's own name, and every tag object on the way."""
-    # Only an address is asked: gh reads `team/records` as a repository on GitHub, where git reads a folder.
+    # Only an address is asked: `team/records` would be read as a repository on GitHub, where git reads a folder.
     if re.match(r"[a-zA-Z][\w+.-]*://|[^/:@]+@[^/:]+:", url) and not is_public(url):  # scheme://, or user@host:
         return
     if not list_path().is_file():  # even a push that adds nothing, such as a deletion

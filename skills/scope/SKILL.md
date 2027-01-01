@@ -125,14 +125,24 @@ whole text only if they ask for it. Wait for their word, which files it. Then:
 It files into `$repo`, the repository the related items were read from, and
 every `gh` call below names it with `--repo "$repo"` too.
 
-If `gh` itself fails while filing (the refusal then reads `gh issue create:`
-and what `gh` said) and `--parent` or `--blocked-by` was given, the issue may be filed
-all the same: `gh` files it first and sets the relation after. Look for it by
-its title before filing again, and set the relation on the issue you find.
-This is for that failure only: when jalon refused the title or the body,
-nothing was filed, and a refused title is not sent in a search either.
+It can fail once the issue is filed, or may be. Tell which by what it prints:
+
+- `the issue is filed at <url>, and is not to be filed again, but:`, then a
+  line for each thing the issue lacks: a relation, with what `gh` said, a
+  label or the assignee. Read the issue, then set what it lacks there.
+- `gh api repos/<owner>/<name>/issues:` and what `gh` said: the filing itself
+  failed. With an HTTP status from 400 to 499, GitHub refused it and nothing
+  was filed. With any other words it may be filed all the same: look for it by
+  its title before filing again, and set what it lacks on the issue you find.
+
+After any other refusal nothing was filed: `gh api
+repos/<owner>/<name>/issues/<n>:` is the read of the issue `--parent` or
+`--blocked-by` names, which comes first. A title the private list refused is
+not sent in a search either.
 
     gh issue list --repo "$repo" --state open --search "<title> in:title"
+    gh issue edit <n> --repo "$repo" --add-label <label>
+    gh issue edit <n> --repo "$repo" --add-assignee <login>
     gh issue edit <n> --repo "$repo" --parent <m>
     gh issue edit <n> --repo "$repo" --add-blocked-by <m>
 

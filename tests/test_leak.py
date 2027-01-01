@@ -85,10 +85,10 @@ def test_a_line_that_cannot_be_read_refuses(scans, private_list):
 
 
 @pytest.mark.parametrize("answer, code, public", [
-    ("PRIVATE\n", 0, False), ("INTERNAL\n", 0, True), ("PUBLIC\n", 0, True), ("", 0, True), ("private\n", 0, True),
-    ("", 1, True), ("PRIVATE\n", 1, True)])
+    ("private\n", 0, False), ("internal\n", 0, True), ("public\n", 0, True), ("", 0, True), ("PRIVATE\n", 0, True),
+    ("", 1, True), ("private\n", 1, True)])
 def test_only_a_private_answer_makes_a_destination_private(monkeypatch, answer, code, public):
-    # An enterprise's INTERNAL is seen beyond the project, so it is scanned.
+    # An enterprise's internal is seen beyond the project, so it is scanned.
     class Run:
         returncode, stdout = code, answer
     monkeypatch.setattr(leak.subprocess, "run", lambda *args, **kwargs: Run)
@@ -100,6 +100,41 @@ def test_a_machine_without_gh_treats_every_destination_as_public(monkeypatch):
         raise FileNotFoundError("gh")
     monkeypatch.setattr(leak.subprocess, "run", missing)
     assert leak.is_public("owner/name") is True
+
+
+@pytest.fixture
+def asks(monkeypatch):
+    """The commands `is_public` runs, each answered `private`."""
+    made = []
+
+    class Run:
+        returncode, stdout = 0, "private\n"
+    monkeypatch.setattr(leak.subprocess, "run", lambda command, **kwargs: made.append(command) or Run)
+    return made
+
+
+@pytest.mark.parametrize("address, host", [
+    (address.format(host), host) for host in ("github.com", "git.example.org") for address in (
+        "https://{}/owner/name", "https://{}/owner/name.git", "ssh://git@{}/owner/name.git", "git@{}:owner/name.git",
+        "https://someone:word@{}/owner/name/", "ssh://git@{}:2222/owner/name.git", "{}/owner/name")]
+    + [("owner/name", "github.com"), ("https://GitHub.com/owner/name", "github.com")])
+def test_an_address_is_asked_of_its_own_host_over_rest(asks, address, host):
+    assert leak.is_public(address) is False
+    assert asks == [["gh", "api", "repos/owner/name", "--hostname", host, "--jq", ".visibility"]]
+
+
+def test_an_address_that_names_no_host_is_on_the_one_gh_takes(asks, monkeypatch):
+    monkeypatch.setenv("GH_HOST", "git.example.org")
+    assert [leak.is_public(each) for each in ("owner/name", "git@github.com:owner/name.git")] == [False, False]
+    assert [command[4] for command in asks] == ["git.example.org", "github.com"]
+
+
+@pytest.mark.parametrize("address", [
+    "file:///owner/name.git", "file:///srv/owner/name.git", "https://github.com/name", "git@github.com:name.git",
+    "https://github.com/owner/name/issues", "https://github.com/{owner}/{repo}", "https:///owner/name", "name", ""])
+def test_an_address_that_cannot_be_read_is_public_and_nothing_is_asked(asks, address):
+    # A folder's address names no host: its last two words are not a repository to ask github.com about.
+    assert leak.is_public(address) is True and asks == []
 
 
 # The machine's list alone may set a finding aside.

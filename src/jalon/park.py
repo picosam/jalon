@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import leak
-from .leak import Refused
+from .leak import Refused, _api
 
 SECTIONS = ("Why", "Done when", "Out of scope", "Rulings it touches", "Waits on",
             "Evidence", "Assumptions", "Related items")
@@ -124,12 +124,17 @@ def gaps(body: str) -> list[str]:
 
 
 def file(title: str, body_file: Path, depth: str, *, decision: bool = False, parked: bool = False,
-         assignee: str | None = None, blocked_by: str | None = None, parent: str | None = None,
+         assignee: str | None = None, blocked_by: int | None = None, parent: int | None = None,
          repo: str | None = None) -> str:
     """File one issue that passes the bar; returns its URL. The body is read
     once: the text checked is the text gh receives, on its standard input.
-    Without `repo`, the repository is this checkout's, host included, and both
-    the visibility read and the filing name it."""
+    Without `repo`, the repository is this checkout's, host included, and every
+    call but the one that finds it names it. Those calls go over REST, which a
+    Claude Code cloud session allows. The issues `parent` and `blocked_by` name
+    are read before anything is filed; the filing, then each relation, is sent
+    once. GitHub can drop a label or an assignee without a word, so its answer
+    is read for them. What is missing once the issue is filed refuses, with its
+    URL."""
     body = Path(body_file).read_text(encoding="utf-8")
     missing = gaps(body)
     if not title.strip():
@@ -137,15 +142,34 @@ def file(title: str, body_file: Path, depth: str, *, decision: bool = False, par
     if missing:
         raise Refused("the issue is under the bar:\n- " + "\n- ".join(missing))
     repo = repo or _repository()
+    host, path = _api(repo)
     if leak.is_public(repo):
         leak.check_text(title + "\n\n" + body)
-    command = ["issue", "create", "--title", title, "--body-file", "-"]
-    for label in [name for name, wanted in (("decision", decision), ("parked", parked)) if wanted] + [depth]:
-        command += ["--label", label]
-    for flag, value in (("--assignee", assignee), ("--blocked-by", blocked_by), ("--parent", parent), ("--repo", repo)):
-        if value:
-            command += [flag, value]
-    return _gh(*command, input=body, once=True).strip()
+    ids = {number: json.loads(_gh("api", f"{path}/issues/{number}", "--hostname", host))["id"]
+           for number in (parent, blocked_by) if number is not None}
+    labels = [name for name, wanted in (("decision", decision), ("parked", parked)) if wanted] + [depth]
+    people = [assignee] if assignee else []
+    fields = [word for name, values in (("labels", labels), ("assignees", people)) for value in values
+              for word in ("-f", f"{name}[]={value}")]
+    filed = json.loads(_gh("api", f"{path}/issues", "--hostname", host, "-f", f"title={title}", "-F", "body=@-",
+                           *fields, input=body, once=True))
+    lacks = []
+    for number, at, field in ((parent, f"{parent}/sub_issues", f"sub_issue_id={filed['id']}"),
+                              (blocked_by, f"{filed['number']}/dependencies/blocked_by",
+                               f"issue_id={ids.get(blocked_by)}")):
+        if number is None:
+            continue
+        try:
+            _gh("api", f"{path}/issues/{at}", "--hostname", host, "-F", field, once=True)
+        except Refused as refusal:
+            lacks.append(str(refusal))
+    for kind, wanted, held in (("label", labels, [label["name"] for label in filed["labels"]]),
+                               ("assignee", people, [one["login"] for one in filed["assignees"]])):
+        lacks += [f"the {kind} {each} is not on it" for each in wanted if each.lower() not in map(str.lower, held)]
+    if lacks:
+        raise Refused(f"the issue is filed at {filed['html_url']}, and is not to be filed again, but:\n- "
+                      + "\n- ".join(lacks))
+    return filed["html_url"]
 
 
 def _items(lines: list[tuple[str, bool]]) -> list[str]:
